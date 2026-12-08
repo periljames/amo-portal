@@ -1,3 +1,5 @@
+const MyWorkPage = lazy(() => import("./pages/my-work/MyWorkPage"));
+const PeoplePage = lazy(() => import("./pages/people/PeoplePage"));
 import { qmsPageLoaders } from "./app/qmsRouteLoaders";
 import WorkspaceLoading from "./components/shared/WorkspaceLoading";
 import { isTenantAdmin } from "./utils/tenantAccess";
@@ -388,9 +390,6 @@ const RequireFeatureAccess: React.FC<{ feature: ModuleFeature; children: React.R
   const location = useLocation();
   const currentUser = getCachedUser();
   const amoCode = inferAmoCodeFromPath(location.pathname) || getContext().amoSlug || getContext().amoCode || "system";
-  const workforceSettings = feature === "rostering.settings"
-    && new URLSearchParams(location.search).get("section") === "workforce";
-  if (workforceSettings && isTenantAdmin(currentUser)) return children;
   if (!canViewFeature(getOperationalAccessUser(currentUser), feature, getContext().department)) {
     return <Navigate to={getFirstAccessibleModuleRoute(amoCode, currentUser, getContext().department)} replace />;
   }
@@ -690,6 +689,10 @@ export const AppRouter: React.FC = () => {
       />
 
 
+      <Route path="/maintenance/:amoCode/my-work" element={<RequireAuth><MyWorkPage /></RequireAuth>} />
+      <Route path="/maintenance/:amoCode/my-work/:section" element={<RequireAuth><MyWorkPage /></RequireAuth>} />
+      <Route path="/maintenance/:amoCode/people" element={<RequireAuth><PeoplePage /></RequireAuth>} />
+      <Route path="/maintenance/:amoCode/people/:section" element={<RequireAuth><PeoplePage /></RequireAuth>} />
       <Route path="/maintenance/:amoCode/rostering" element={<RequireAuth><RequireFeatureAccess feature="rostering.dashboard"><RosteringPages.RosteringDashboardPage /></RequireFeatureAccess></RequireAuth>} />
       <Route path="/maintenance/:amoCode/rostering/dashboard" element={<RequireAuth><RequireFeatureAccess feature="rostering.dashboard"><RosteringPages.RosteringDashboardPage /></RequireFeatureAccess></RequireAuth>} />
       <Route path="/maintenance/:amoCode/rostering/calendar" element={<RequireAuth><RequireFeatureAccess feature="rostering.calendar"><RosteringPages.RosterCalendarPage /></RequireFeatureAccess></RequireAuth>} />

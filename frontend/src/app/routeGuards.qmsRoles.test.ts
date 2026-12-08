@@ -32,75 +32,24 @@ function user(role: AccountRole, overrides: Partial<PortalUser> = {}): PortalUse
   };
 }
 
-describe("QMS role permission boundaries", () => {
-  it("lets the Quality Officer prepare and submit without either approval decision", () => {
-    const officer = user("QUALITY_OFFICER");
-    expect(userHasQmsRolePermission(officer, "qms.audit.execute")).toBe(true);
-    expect(userHasQmsRolePermission(officer, "qms.audit.manage")).toBe(true);
-    expect(userHasQmsRolePermission(officer, "qms.audit.programme.quality_review")).toBe(false);
-    expect(userHasQmsRolePermission(officer, "qms.audit.programme.approve")).toBe(false);
-    expect(userHasQmsRolePermission(officer, "qms.audit.notice.manage")).toBe(true);
-    expect(userHasQmsRolePermission(officer, "qms.car.manage")).toBe(true);
-    expect(userHasQmsRolePermission(officer, "qms.car.close")).toBe(false);
-    expect(userHasQmsRolePermission(officer, "qms.reports.attest_authority")).toBe(false);
-    expect(userHasQmsRolePermission(officer, "qms.people.view")).toBe(true);
-    expect(userHasQmsRolePermission(officer, "qms.authorization.prepare")).toBe(true);
-    expect(userHasQmsRolePermission(officer, "qms.authorization.approve")).toBe(false);
-    expect(userHasQmsRolePermission(officer, "qms.authorization.review")).toBe(false);
-    expect(userHasQmsRolePermission(officer, "qms.authorization.exemption.approve")).toBe(false);
-  });
-
-  it("gives only the Accountable Executive the Authority attestation capability", () => {
-    const accountable = user("ACCOUNTABLE_EXECUTIVE");
-    expect(userHasQmsRolePermission(accountable, "qms.audit.view")).toBe(true);
-    expect(userHasQmsRolePermission(accountable, "qms.external.view")).toBe(true);
-    expect(userHasQmsRolePermission(accountable, "qms.reports.attest_authority")).toBe(true);
-    expect(userHasQmsRolePermission(accountable, "qms.reports.export")).toBe(true);
-    expect(userHasQmsRolePermission(accountable, "qms.audit.manage")).toBe(false);
-    expect(userHasQmsRolePermission(accountable, "qms.audit.programme.quality_review")).toBe(false);
-    expect(userHasQmsRolePermission(accountable, "qms.audit.programme.approve")).toBe(true);
-    expect(userHasQmsRolePermission(accountable, "qms.people.view")).toBe(true);
-    expect(userHasQmsRolePermission(accountable, "qms.authorization.oversight")).toBe(true);
-    expect(userHasQmsRolePermission(accountable, "qms.authorization.approve")).toBe(false);
-  });
-
-  it("keeps manager, auditor, and administrator boundaries explicit", () => {
-    expect(userHasQmsRolePermission(user("QUALITY_MANAGER"), "qms.audit.manage")).toBe(true);
-    expect(userHasQmsRolePermission(user("QUALITY_MANAGER"), "qms.audit.programme.quality_review")).toBe(true);
-    expect(userHasQmsRolePermission(user("QUALITY_MANAGER"), "qms.audit.programme.approve")).toBe(false);
-    expect(userHasQmsRolePermission(user("QUALITY_MANAGER"), "qms.audit.notice.manage")).toBe(true);
-    expect(userHasQmsRolePermission(user("QUALITY_MANAGER"), "qms.reports.attest_authority")).toBe(false);
-    expect(userHasQmsRolePermission(user("QUALITY_MANAGER"), "qms.authorization.prepare")).toBe(true);
-    expect(userHasQmsRolePermission(user("QUALITY_MANAGER"), "qms.authorization.approve")).toBe(true);
-    expect(userHasQmsRolePermission(user("QUALITY_MANAGER"), "qms.authorization.review")).toBe(true);
-    expect(userHasQmsRolePermission(user("QUALITY_MANAGER"), "qms.authorization.exemption.approve")).toBe(true);
-    expect(userHasQmsRolePermission(user("AUDITOR"), "qms.audit.execute")).toBe(true);
-    expect(userHasQmsRolePermission(user("AUDITOR"), "qms.audit.manage")).toBe(false);
-    expect(userHasQmsRolePermission(user("AUDITOR"), "qms.car.manage")).toBe(false);
-    expect(userHasQmsRolePermission(user("AMO_ADMIN", { is_amo_admin: true }), "qms.reports.attest_authority")).toBe(true);
-    expect(userHasQmsRolePermission(user("AMO_ADMIN", { is_amo_admin: true }), "qms.audit.programme.quality_review")).toBe(true);
-    expect(userHasQmsRolePermission(user("AMO_ADMIN", { is_amo_admin: true }), "qms.audit.programme.approve")).toBe(true);
-    expect(userHasQmsRolePermission(user("AMO_ADMIN", { is_amo_admin: true }), "qms.audit.notice.manage")).toBe(true);
-    expect(userHasQmsRolePermission(user("AMO_ADMIN", { is_amo_admin: true }), "qms.authorization.approve")).toBe(true);
-    expect(userHasQmsRolePermission(user("AMO_ADMIN", { is_amo_admin: true }), "qms.authorization.review")).toBe(true);
-    expect(userHasQmsRolePermission(user("AMO_ADMIN", { is_amo_admin: true }), "qms.authorization.exemption.approve")).toBe(true);
-    expect(userHasQmsRolePermission(user("VIEW_ONLY"), "qms.reports.attest_authority")).toBe(false);
-  });
-  it("lets appointed technical and Safety managers read supplier scope without Quality decisions", () => {
-    for (const role of [
-      "BASE_MAINTENANCE_MANAGER", "LINE_MAINTENANCE_MANAGER",
-      "WORKSHOP_MANAGER", "SAFETY_MANAGER",
-    ] as const) {
-      expect(userHasQmsRolePermission(user(role), "qms.supplier.view")).toBe(true);
-      expect(userHasQmsRolePermission(user(role), "qms.supplier.manage")).toBe(false);
-      expect(userHasQmsRolePermission(user(role), "qms.audit.manage")).toBe(false);
-      expect(userHasQmsRolePermission(user(role), "qms.dashboard.view")).toBe(false);
+describe("QMS server capability projection", () => {
+  it("never infers operational access from a role, title or standing administrator flag", () => {
+    for (const role of ["QUALITY_OFFICER", "QUALITY_MANAGER", "ACCOUNTABLE_EXECUTIVE", "AMO_ADMIN"] as const) {
+      const actor = user(role, { is_amo_admin: true, capability_codes: [] });
+      expect(userHasQmsRolePermission(actor, "qms.audit.manage")).toBe(false);
+      expect(userHasQmsRolePermission(actor, "qms.audit.programme.approve")).toBe(false);
     }
   });
-
-  it("honors explicit tenant module removal before granting cross-functional supplier access", () => {
-    const reviewer = user("SAFETY_MANAGER", { module_access: {} as PortalUser["module_access"] });
-    expect(userHasQmsRolePermission(reviewer, "qms.supplier.view")).toBe(false);
+  it("uses the actual server grant for every configured persona", () => {
+    const actor = user("TECHNICIAN", { capability_codes: ["qms.audit.view", "qms.audit.programme.quality_review"] });
+    expect(userHasQmsRolePermission(actor, "qms.audit.view")).toBe(true);
+    expect(userHasQmsRolePermission(actor, "qms.audit.programme.quality_review")).toBe(true);
+    expect(userHasQmsRolePermission(actor, "qms.audit.programme.approve")).toBe(false);
   });
-
+  it("shows server-projected Admin View capabilities without manufacturing them locally", () => {
+    const actor = user("AMO_ADMIN", { is_amo_admin: true, capability_codes: ["qms.audit.programme.approve"] });
+    expect(userHasQmsRolePermission(actor, "qms.audit.programme.approve")).toBe(true);
+    expect(userHasQmsRolePermission({ ...actor, capability_codes: [] }, "qms.audit.programme.approve")).toBe(false);
+    expect(userHasQmsRolePermission({ ...actor, is_superuser: true }, "qms.audit.programme.approve")).toBe(false);
+  });
 });

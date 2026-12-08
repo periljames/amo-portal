@@ -511,3 +511,23 @@ body[data-color-scheme="light"] .pdfv4-reader .pdfv3-offline-menu summary[data-s
 .pdfv5-shell .pdfv4-reader .pdfv3-toolbar button[aria-label="Print PDF"] {
   color: var(--pdfv4-toolbar-text) !important;
 }
+/* One shared toolbar for uploaded PDFs and converted Office documents. */
+@media (min-width: 520px) and (max-width: 900px) {
+  .dms-reader-shell .pdfv5-shell .pdfv4-reader .pdfv3-toolbar {
+    display: grid;
+    grid-template-columns: auto minmax(110px, 1fr) auto;
+    grid-template-areas: "pages zoom actions";
+    min-height: 38px;
+    gap: 2px;
+  }
+  .pdfv5-shell .pdfv4-reader .pdfv3-pages,
+  .pdfv5-shell .pdfv4-reader .pdfv3-zoom,
+  .pdfv5-shell .pdfv4-reader .pdfv3-actions { justify-content: flex-start; }
+  .pdfv5-shell .pdfv4-reader .pdfv3-toolbar button,
+  .pdfv5-shell .pdfv4-reader .pdfv3-toolbar summary {
+    width: 30px; min-width: 30px; height: 34px; min-height: 34px;
+  }
+  .pdfv5-shell .pdfv4-scale-select { min-width: 76px; width: 76px; }
+}
+.pdfv4-reader .pdfv3-virtual-row { contain: layout style; }
+.pdfv4-reader .pdfv3-viewport { overflow-anchor: none; scroll-behavior: auto; }

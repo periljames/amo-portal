@@ -387,11 +387,11 @@ def get_current_active_user(
 
     setattr(current_user, "active_amo_id", active_amo_id)
     setattr(current_user, "effective_amo_id", effective_amo_id)
-    from amodb.apps.accounts.tenant_authority import is_standing_admin, tenant_member
+    from amodb.apps.accounts.tenant_authority import tenant_member
     from amodb.apps.accounts.tenant_authority import active_admin_profile_session
     from types import SimpleNamespace
     setattr(current_user, "_admin_profile_elevated", False)
-    if tenant_member(current_user) and not is_standing_admin(current_user):
+    if tenant_member(current_user):
         setattr(current_user, "_admin_profile_elevated", active_admin_profile_session(
             db, current_user, SimpleNamespace(id=current_user.amo_id)
         ))

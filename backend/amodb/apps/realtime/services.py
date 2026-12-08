@@ -103,6 +103,7 @@ def issue_connect_token(
     db.commit()
     broker_url = resolve_broker_ws_url(request)
     return schemas.RealtimeTokenResponse(
+        mqtt_enabled=bool((os.getenv("MQTT_BROKER_WS_URL") or "").strip()) and "UNKNOWN__FILL_ME" not in os.getenv("MQTT_BROKER_WS_URL", ""),
         token=raw,
         broker_ws_url=broker_url,
         client_id=f"amo-{amo_id}-user-{user.id}-{session_id[:8]}",

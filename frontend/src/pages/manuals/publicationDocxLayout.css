@@ -68,3 +68,6 @@
 @media (max-height: 700px) and (orientation: landscape) {
   .publication-docx iframe { min-height: calc(100dvh - 78px); }
 }
+
+.publication-docx__offline { position:absolute; left:12px; bottom:12px; z-index:4; max-width:260px; padding:6px 10px; border-radius:8px; background:var(--surface,#fff); color:var(--text-primary,#172033); box-shadow:0 2px 12px #0002; font-size:12px; }
+.publication-docx__offline summary { cursor:pointer; }

@@ -173,6 +173,7 @@ export type PatternPreviewResponse = {
 };
 
 export type LeaveTypeRead = {
+  entitlement_policy_json?: {shift_leave_basis?:"CONTRACTED_HOURS"|"ROSTERED_DUTY";annual_days:number;default_day_minutes:number;carry_forward_allowed:boolean;carry_forward_limit_days?:number|null};
   id: string;
   amo_id: string;
   code: string;
@@ -197,6 +198,8 @@ export type LeaveTypeRead = {
 };
 
 export type LeaveBalanceRead = {
+  day_minutes?: number;
+  policy_snapshot_json?: Record<string,unknown>;
   id: string;
   amo_id: string;
   user_id: string;
@@ -226,6 +229,9 @@ export type LeaveApprovalRead = {
 };
 
 export type LeaveRequestRead = {
+  day_minutes?: number;
+  requested_days?: number;
+  next_approval_stage?: "SUPERVISOR" | "HR" | null;
   can_approve: boolean;
   id: string;
   amo_id: string;
@@ -349,6 +355,7 @@ export type TimesheetLineRead = {
 };
 
 export type TimesheetRead = {
+  decision_stage?: "SUPERVISOR" | "HR" | null;
   id: string;
   amo_id: string;
   user_id: string;

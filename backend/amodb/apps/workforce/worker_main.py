@@ -15,6 +15,8 @@ from ..rostering import models as _rostering_models  # noqa: F401
 from . import bulk_models, governance_mutations, services
 from .bulk_worker import process_operation
 
+_next_appointment_sweep = 0.0
+
 
 def _recover_stale_operations(db) -> int:
     stale_seconds = max(300, min(int(os.getenv("WORKFORCE_BULK_STALE_SECONDS", "900")), 86_400))
@@ -67,6 +69,11 @@ def _recover_stale_operations(db) -> int:
 
 
 def run_once(*, operation_limit: int = 10) -> int:
+    global _next_appointment_sweep
+    if time.monotonic() >= _next_appointment_sweep:
+        from .appointment_reconciliation import reconcile_due_appointments
+        reconcile_due_appointments()
+        _next_appointment_sweep = time.monotonic() + 60
     # Workforce work-pattern models reference Rostering's ShiftTemplate by
     # SQLAlchemy class name. The web application imports both domains before
     # mapper configuration; the standalone worker must register the Rostering

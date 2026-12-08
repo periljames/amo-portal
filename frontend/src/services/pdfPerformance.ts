@@ -84,8 +84,8 @@ export function getPdfReaderPerformanceProfile(): PdfReaderPerformanceProfile {
     return {
       mode: "balanced",
       rangeChunkSize: 2 * MIB,
-      renderRadius: 1,
-      hotPageLimit: 4,
+      renderRadius: deviceMemory >= 4 ? 2 : 1,
+      hotPageLimit: 5,
       prefetchMarginPx: 0,
       maxDevicePixelRatio: 1.25,
       maxCanvasPixels: 6_000_000,
@@ -96,22 +96,22 @@ export function getPdfReaderPerformanceProfile(): PdfReaderPerformanceProfile {
     return {
       mode: "burst",
       rangeChunkSize: 8 * MIB,
-      renderRadius: 2,
+      renderRadius: 3,
       hotPageLimit: 7,
       prefetchMarginPx: 0,
-      maxDevicePixelRatio: 1.6,
-      maxCanvasPixels: 12_000_000,
+      maxDevicePixelRatio: 2.5,
+      maxCanvasPixels: 16_000_000,
     };
   }
 
   return {
     mode: "balanced",
     rangeChunkSize: 4 * MIB,
-    renderRadius: 2,
-    hotPageLimit: 5,
+    renderRadius: 3,
+    hotPageLimit: 7,
     prefetchMarginPx: 0,
-    maxDevicePixelRatio: 1.45,
-    maxCanvasPixels: 8_000_000,
+    maxDevicePixelRatio: 2,
+    maxCanvasPixels: 12_000_000,
   };
 }
 
@@ -126,5 +126,5 @@ export function pdfDevicePixelRatio(
   const desired = Math.min(window.devicePixelRatio || 1, ceiling);
   const area = Math.max(0, Number(widthCssPixels || 0) * Number(heightCssPixels || 0));
   if (!area || !maximumCanvasPixels) return desired;
-  return Math.max(0.75, Math.min(desired, Math.sqrt(maximumCanvasPixels / area)));
+  return Math.min(desired, Math.sqrt(maximumCanvasPixels / area));
 }

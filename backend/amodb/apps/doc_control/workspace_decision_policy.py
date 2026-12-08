@@ -1,27 +1,23 @@
 from __future__ import annotations
 
-from amodb.apps.accounts.tenant_authority import is_tenant_admin
+from amodb.apps.accounts.tenant_authority import tenant_member
 
 from fastapi import HTTPException
 
 from amodb.apps.accounts import models as account_models
 
-from .workspace_service import role_value
-
-
-# Document controllers may prepare and administer records, but controlled approval
-# decisions are deliberately restricted to accountable management roles. Quality
-# inspectors and auditors remain evidence/review participants; they do not inherit
-# librarian/controller or publication authority from their operational titles.
-DECISION_APPROVER_ROLES = {
-    "ACCOUNTABLE_EXECUTIVE",
-}
-
-
 def is_decision_approver(user: account_models.User) -> bool:
-    return bool(
-        is_tenant_admin(user) or role_value(user) in DECISION_APPROVER_ROLES
-    )
+    from sqlalchemy.orm import object_session
+    from amodb.apps.accounts.decision_authority import resolve_authority
+    if not tenant_member(user):
+        return False
+    if getattr(user, "_admin_profile_elevated", False):
+        return True
+    if not hasattr(user, "_sa_instance_state"):
+        return False
+    db = object_session(user)
+    return bool(db is not None and resolve_authority(db, user=user,
+                capability="doc_control.document.approve")["allowed"])
 
 
 def require_decision_approver(user: account_models.User) -> None:

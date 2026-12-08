@@ -541,3 +541,6 @@
   .dlibrary__table-wrap,
   .physical-library__table-wrap { max-height: none; }
 }
+
+body[data-color-scheme="dark"] .dlibrary-card__cover,
+body[data-color-scheme="dark"] .dlibrary-card__identity small { color: var(--accent-primary); }

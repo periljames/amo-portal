@@ -60,6 +60,7 @@ if [ ! -f "$ENV_FILE" ]; then
   [ -f "$ENV_TEMPLATE" ] || die "Missing $ENV_TEMPLATE"
   log "Creating .env from template"
   cp "$ENV_TEMPLATE" "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
 
   secret_key="$(gen_secret)"
   pepper="$(gen_secret)"
@@ -78,9 +79,9 @@ else
 fi
 
 # Refuse to continue while template placeholders remain.
-if grep -Eq "CHANGE_ME_|PLACEHOLDER__SET_IN_SECRET_STORE|UNKNOWN__FILL_ME" "$ENV_FILE"; then
+if grep -Eq '^[A-Za-z_][A-Za-z0-9_]*=.*(CHANGE_ME_|PLACEHOLDER__SET_IN_SECRET_STORE|UNKNOWN__FILL_ME)' "$ENV_FILE"; then
   die ".env still contains placeholders. Fill them in before continuing:
-$(grep -nE 'CHANGE_ME_|PLACEHOLDER__SET_IN_SECRET_STORE|UNKNOWN__FILL_ME' "$ENV_FILE")"
+$(grep -nE '^[A-Za-z_][A-Za-z0-9_]*=.*(CHANGE_ME_|PLACEHOLDER__SET_IN_SECRET_STORE|UNKNOWN__FILL_ME)' "$ENV_FILE" | cut -d= -f1)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -88,6 +89,9 @@ fi
 # ---------------------------------------------------------------------------
 log "Building container images (this can take several minutes on first run)"
 compose build
+
+log "Verifying document renderer and fonts in the backend image"
+compose run --rm --no-deps backend sh -c 'soffice --headless --version && fc-match Carlito && fc-match Caladea'
 
 # ---------------------------------------------------------------------------
 # 4. Database: start bundled Postgres (if enabled) and run migrations
@@ -124,11 +128,11 @@ compose up -d --remove-orphans
 # ---------------------------------------------------------------------------
 log "Verifying service health"
 ok=0
-for _ in $(seq 1 30); do
-  if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then ok=1; break; fi
+for _ in $(seq 1 150); do
+  if curl -fsS --max-time 5 http://127.0.0.1:8080/readyz >/dev/null 2>&1; then ok=1; break; fi
   sleep 2
 done
-[ "$ok" = "1" ] || die "Backend /healthz did not return healthy. Inspect: docker compose ${COMPOSE_FILES[*]} logs backend"
+[ "$ok" = "1" ] || die "Backend /readyz did not return ready. Inspect: docker compose ${COMPOSE_FILES[*]} logs backend"
 curl -fsS http://127.0.0.1:8090/healthz >/dev/null 2>&1 && log "Platform Ops gateway healthy" || warn "Platform Ops gateway health check did not pass yet"
 
 # ---------------------------------------------------------------------------

@@ -100,6 +100,27 @@ def _pdf_text(content: bytes) -> str:
     return "\n".join(values)
 
 
+def _docx_text(content: bytes) -> str:
+    # Read document content in order; styles/settings XML is not evidence.
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    values: list[str] = []
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        if len(archive.infolist()) > 10000 or sum(item.file_size for item in archive.infolist()) > 100 * 1024 * 1024:
+            raise ValueError("Office package exceeds the extraction limit")
+        root = ElementTree.fromstring(archive.read("word/document.xml"))
+        body = root.find("w:body", ns)
+        if body is None:
+            return ""
+        for element in body:
+            if element.tag.endswith("}tbl"):
+                for row in element.findall("w:tr", ns):
+                    cells = [" ".join(node.text or "" for node in cell.findall(".//w:t", ns)) for cell in row.findall("w:tc", ns)]
+                    values.append(" | ".join(cells))
+            else:
+                values.append("".join(node.text or "" for node in element.findall(".//w:t", ns)))
+    return "\n".join(values)
+
+
 def _xlsx_text(content: bytes) -> str:
     try:
         from openpyxl import load_workbook
@@ -136,7 +157,7 @@ def extract_document_text(filename: str, content: bytes, mime_type: str) -> Extr
                 None if value.strip() else "PDF has no embedded searchable text; OCR indexing is required.",
             )
         elif suffix == ".docx":
-            local = _bounded(_xml_archive_text(content, ("word/",)), "OOXML_DOCX")
+            local = _bounded(_docx_text(content), "OOXML_DOCX")
         elif suffix == ".pptx":
             local = _bounded(
                 _xml_archive_text(content, ("ppt/slides/", "ppt/notesSlides/")),
@@ -151,7 +172,7 @@ def extract_document_text(filename: str, content: bytes, mime_type: str) -> Extr
             decoded = re.sub(r"<script\b[^>]*>.*?</script>", " ", decoded, flags=re.IGNORECASE | re.DOTALL)
             decoded = re.sub(r"<style\b[^>]*>.*?</style>", " ", decoded, flags=re.IGNORECASE | re.DOTALL)
             local = _bounded(html.unescape(re.sub(r"<[^>]+>", " ", decoded)), "HTML")
-    except (OSError, ValueError, zipfile.BadZipFile):
+    except (OSError, ValueError, KeyError, ElementTree.ParseError, zipfile.BadZipFile):
         local = _bounded("", "LOCAL_FALLBACK", "The file could not be parsed by its native full-text extractor.")
 
     if local is not None and local.text.strip():

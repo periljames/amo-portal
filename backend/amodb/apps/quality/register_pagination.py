@@ -98,7 +98,7 @@ def get_audit_register_paged(
     """Return a bounded tenant-scoped closeout register page."""
 
     amo_id = str(_current_amo_id(current_user))
-    ctx = TenantContext(amo_code="", amo_id=amo_id, user_id=str(current_user.id), is_superuser=False)
+    ctx = TenantContext.from_authenticated_user(current_user, amo_id=amo_id)
     assert_quality_permission(db, ctx, "qms.finding.view")
     set_postgres_tenant_context(db, amo_id=amo_id, user_id=ctx.user_id)
 
@@ -349,7 +349,7 @@ def get_car_register_paged(
     """Return a bounded CAR register page with server-side workflow scopes."""
 
     amo_id = str(_current_amo_id(current_user))
-    ctx = TenantContext(amo_code="", amo_id=amo_id, user_id=str(current_user.id), is_superuser=False)
+    ctx = TenantContext.from_authenticated_user(current_user, amo_id=amo_id)
     assert_quality_permission(db, ctx, "qms.car.view")
     set_postgres_tenant_context(db, amo_id=amo_id, user_id=ctx.user_id)
 
@@ -507,7 +507,7 @@ def get_recycle_bin_paged(
     from .audit_deletion_service import RECYCLE_BIN_RETENTION_DAYS, recycle_bin_purge_at, recycle_bin_days_remaining
 
     amo_id = str(_current_amo_id(current_user))
-    ctx = TenantContext(amo_code="", amo_id=amo_id, user_id=str(current_user.id), is_superuser=False)
+    ctx = TenantContext.from_authenticated_user(current_user, amo_id=amo_id)
     assert_quality_permission(db, ctx, "qms.audit.view")
     set_postgres_tenant_context(db, amo_id=amo_id, user_id=ctx.user_id)
     Audit, Schedule = models.QMSAudit, models.QMSAuditSchedule

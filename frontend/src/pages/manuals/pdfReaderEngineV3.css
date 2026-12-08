@@ -292,31 +292,29 @@
   outline-offset: 2px;
 }
 
+/* Keep PDF.js drawing visible so scanning never waits behind an opaque sheet. */
 .pdfv3-page-skeleton {
   position: absolute;
   z-index: 5;
-  inset: 0;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 0.45rem;
-  min-height: inherit;
-  background:
-    linear-gradient(105deg, #fff 8%, #f1f5f9 18%, #fff 34%);
-  background-size: 220% 100%;
+  inset: 12px auto auto 12px;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(248, 250, 252, 0.9);
   color: #64748b;
-  font-size: 0.75rem;
-  animation: pdfv3-shimmer 1.2s linear infinite;
+  font-size: 0.7rem;
+  pointer-events: none;
 }
 
 .pdfv3-page-surface {
-  opacity: 0;
-  visibility: hidden;
-}
-
-.pdfv3-page.is-ready .pdfv3-page-surface {
   opacity: 1;
   visibility: visible;
+}
+
+.pdfv3-page canvas {
+  visibility: visible !important;
 }
 
 .pdfv3-page .react-pdf__Page,

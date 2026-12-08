@@ -32,7 +32,7 @@ export default function ProviderQualificationWorkspace({amoCode,supplierId}:{
   const path="/api/maintenance/"+encodeURIComponent(amoCode)+"/quality/external-qualification";
   const role=String(getCachedUser()?.role||"");
   const manager=isTenantAdmin(getCachedUser()) || role==="QUALITY_MANAGER";
-  const preparer=manager||role==="QUALITY_OFFICER";
+  const preparer=manager||["QUALITY_OFFICER","QUALITY_SUPPORT_OFFICER"].includes(role||"");
   const technical=isTenantAdmin(getCachedUser()) || ["BASE_MAINTENANCE_MANAGER","LINE_MAINTENANCE_MANAGER","WORKSHOP_MANAGER"].includes(role);
   const safety=isTenantAdmin(getCachedUser()) || role==="SAFETY_MANAGER";
   const [data,setData]=useState<Overview|null>(null);

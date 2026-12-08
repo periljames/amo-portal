@@ -58,7 +58,7 @@ class OpenAIProvider(AIProvider):
         api_base_url: str,
         project: str | None = None,
         organization: str | None = None,
-        timeout_seconds: float = 15.0,
+        timeout_seconds: float = 60.0,
         max_retries: int = 2,
         retry_base_ms: int = 250,
     ) -> None:
@@ -91,8 +91,9 @@ class OpenAIProvider(AIProvider):
             remaining_seconds = deadline - time.perf_counter()
             if remaining_seconds < 1:
                 break
-            attempts_left = self._max_retries - attempt + 1
-            attempt_timeout = max(1.0, remaining_seconds / attempts_left)
+            # A completed draft needs the available deadline. Dividing it among
+            # retries repeatedly aborts healthy, slower generations mid-response.
+            attempt_timeout = max(1.0, remaining_seconds)
             try:
                 status, payload, _latency_ms = json_request(
                     f"{self._api_base_url}{path}",
@@ -160,6 +161,10 @@ class OpenAIProvider(AIProvider):
         }
         if request.max_output_tokens is not None:
             body["max_output_tokens"] = int(request.max_output_tokens)
+        # These registered GPT-5 models budget reasoning inside max_output_tokens.
+        # Short portal requests otherwise exhaust the budget before any answer.
+        if request.model in {"gpt-5", "gpt-5-mini", "gpt-5-nano"}:
+            body["reasoning"] = {"effort": "minimal" if request.feature == "CONNECTIVITY_TEST" else "low"}
         if request.response_format:
             body["text"] = {"format": dict(request.response_format)}
         payload, latency_ms = self._post("/v1/responses", body)

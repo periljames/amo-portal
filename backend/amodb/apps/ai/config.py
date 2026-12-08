@@ -160,7 +160,7 @@ def get_ai_configuration() -> AIConfiguration:
         premium_model=premium_model,
         allowed_chat_models=allowed_chat,
         allowed_embedding_models=allowed_embeddings,
-        timeout_seconds=_positive_float("AI_PROVIDER_TIMEOUT_SECONDS", 15.0, maximum=20.0),
+        timeout_seconds=_positive_float("AI_PROVIDER_TIMEOUT_SECONDS", 60.0, maximum=120.0),
         max_retries=_bounded_int("AI_PROVIDER_MAX_RETRIES", 2, minimum=0, maximum=5),
         retry_base_ms=_bounded_int("AI_PROVIDER_RETRY_BASE_MS", 250, minimum=25, maximum=5_000),
         default_plan_type=_clean(os.getenv("AI_DEFAULT_PLAN_TYPE"), "DEVELOPMENT").upper(),

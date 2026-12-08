@@ -596,3 +596,25 @@ body:not([data-color-scheme="light"]) :where(
 body:not([data-color-scheme="light"]) .quality-context-tab small {
   color: var(--text-secondary);
 }
+
+/* Keep approval-route surfaces paired with their dark-mode text tokens. */
+body:not([data-color-scheme="light"]) .qms-audit-programme-flow__approval-route article,
+body:not([data-color-scheme="light"]) .qms-audit-programme-flow__role-boundary {
+  background: var(--qms-panel, var(--surface));
+  border-color: var(--qms-line, var(--border));
+}
+body:not([data-color-scheme="light"]) .qms-audit-programme-flow__approval-route article.is-current {
+  background: var(--qms-selected, var(--surface));
+}
+body:not([data-color-scheme="light"]) .qms-audit-programme-flow__approval-route article > b,
+body:not([data-color-scheme="light"]) .qms-audit-programme-flow__approval-route article > span {
+  background: var(--qms-page, var(--surface));
+  color: var(--text-primary);
+}
+
+/* Programme errors use the same readable surface contract in both schemes. */
+.qms-audit-programme .qms-audit-programme__error {
+  color: var(--qms-text, var(--text-primary));
+  background: var(--qms-panel, var(--surface-primary));
+  border: 1px solid var(--accent-danger, #b42318);
+}

@@ -38,7 +38,6 @@ import {
   historyEntriesFromValue,
   useTextFieldHistory,
 } from "../../hooks/useTextFieldHistory";
-import { getCachedUser } from "../../services/auth";
 import {
   addAuditProgrammeItem,
   createAuditProgramme,
@@ -525,10 +524,7 @@ const QmsAuditProgrammePageV2: React.FC = () => {
   const [downloadBusy, setDownloadBusy] = useState<"pdf" | "ics" | null>(null);
   const [calendarSyncOpen, setCalendarSyncOpen] = useState(false);
   const [editReason, setEditReason] = useState("");
-  const currentUser = getCachedUser();
   const canManage = hasQmsRolePermission("qms.audit.manage");
-  const canQualityReview = hasQmsRolePermission("qms.audit.programme.quality_review");
-  const canApprove = hasQmsRolePermission("qms.audit.programme.approve");
   const canExport = hasQmsRolePermission("qms.reports.export");
   const plannerHref = `/maintenance/${encodeURIComponent(amoCode)}/quality/calendar/week`;
 
@@ -584,16 +580,9 @@ const QmsAuditProgrammePageV2: React.FC = () => {
     () => headProgrammesForYear(programmes),
     [programmes],
   );
-  useEffect(() => {
-    if (!selectedId) return;
-    if (visibleProgrammes.some((programme) => programme.id === selectedId)) return;
-    setSelectedId(null);
-    const next = new URLSearchParams(searchParams);
-    if (next.has("programme")) {
-      next.delete("programme");
-      setSearchParams(next, { replace: true });
-    }
-  }, [selectedId, visibleProgrammes, searchParams, setSearchParams]);
+  // An assigned-work link pins an actual revision. The list may still be
+  // loading, show another year, or omit superseded revisions; none of those
+  // conditions authorizes silently switching the user to another source.
   const matrixPortfolioQuery = useQuery({
     queryKey: [
       "qms-audit-programme-matrix-portfolio",
@@ -658,6 +647,9 @@ const QmsAuditProgrammePageV2: React.FC = () => {
   });
   const selected =
     detailQuery.data?.status === "CLOSED" ? undefined : detailQuery.data;
+  const assignedDecision = selected?.approval_workflow?.available_actions.includes("APPROVE") === true;
+  const canQualityReview = assignedDecision && selected?.approval_workflow?.stage_capability === "qms.audit.programme.quality_review";
+  const canApprove = assignedDecision && selected?.approval_workflow?.stage_capability === "qms.audit.programme.approve";
   const optimizer = optimizerQuery.data;
   const readiness = readinessOf(selected, optimizer);
   const matrixPortfolio = useMemo(
@@ -1470,13 +1462,16 @@ const QmsAuditProgrammePageV2: React.FC = () => {
         selectedProgrammeId as string,
         target,
         reason.trim(),
+        selected?.approval_workflow?.revision,
       ),
     onSuccess: async (programme) => {
       setActionReason("");
       setDiscardReason("");
       setShowDiscardConfirm(false);
       setActionFeedback(
-        programme.status === "UNDER_REVIEW"
+        programme.approval_workflow?.status === "BLOCKED"
+          ? `Workflow blocked: ${programme.approval_workflow.blocked_reason?.replaceAll("_", " ").toLowerCase()}. Resolve the appointment or authority configuration.`
+          : programme.status === "UNDER_REVIEW"
           ? "Submitted. The Quality Manager has been notified and the revision is now frozen."
           : programme.status === "APPROVED"
             ? "Accountable Executive approval recorded. The controlled schedule is ready to download and publish."
@@ -1551,6 +1546,7 @@ const QmsAuditProgrammePageV2: React.FC = () => {
         selectedProgrammeId as string,
         decision,
         actionReason.trim(),
+        selected?.approval_workflow?.revision,
       ),
     onSuccess: async (programme) => {
       setActionReason("");
@@ -2005,6 +2001,11 @@ const QmsAuditProgrammePageV2: React.FC = () => {
                         );
                     }}
                   >
+                    {selectedId && !visibleProgrammes.some(programme => programme.id === selectedId) && (
+                      <option value={selectedId}>
+                        {selected ? `${programmeDisplayLabel(selected)} · ${human(selected.status)}` : "Linked programme revision"}
+                      </option>
+                    )}
                     {visibleProgrammes.map((programme) => (
                       <option key={programme.id} value={programme.id}>
                         {programmeDisplayLabel(programme)} ·{" "}
@@ -2167,7 +2168,7 @@ const QmsAuditProgrammePageV2: React.FC = () => {
                   <header className="qms-audit-programme-flow__detail-toolbar">
                     <div>
                       <h2>Approval & publication</h2>
-                      <small>Three governed roles, one frozen revision, then controlled distribution.</small>
+                      <small>Assigned decisions on one frozen revision, followed by controlled distribution.</small>
                     </div>
                     <div className="qms-audit-programme-flow__detail-actions">
                       {selected && canExport ? (
@@ -2369,27 +2370,28 @@ const QmsAuditProgrammePageV2: React.FC = () => {
 
                 {workspaceTab === "readiness" ? (
                   <>
+                    {selected.approval_workflow && <section className="qms-audit-programme-flow__approval-route" aria-label="Assigned approval stage"><article><div><small>Assigned workflow</small><strong>{selected.approval_workflow.stage_label}</strong><p>{selected.approval_workflow.blocked_reason ? `Blocked: ${selected.approval_workflow.blocked_reason.replaceAll("_", " ").toLowerCase()}` : `${selected.approval_workflow.reviewer_user_ids.length} reviewer(s) assigned · ${selected.approval_workflow.status.toLowerCase()}`}</p></div></article></section>}
                     <section className="qms-audit-programme-flow__approval-route" aria-label="Programme approval route">
                       <article className={`${approvalStage === "PREPARATION" ? "is-current" : ""}${selected.submitted_at || selected.status !== "DRAFT" ? " is-complete" : ""}`}>
                         <span><Send size={17} /></span>
-                        <div><small>1 · Quality Officer</small><strong>Prepare & submit</strong><p>Build scope, criteria, dates, team and distribution. May submit and publish; cannot review or approve.</p></div>
+                        <div><small>1 · Programme owner</small><strong>Prepare & submit</strong><p>Build scope, criteria, dates, team and distribution. May submit and publish; cannot review or approve.</p></div>
                         <b>{selected.submitted_at ? "Submitted" : approvalStage === "PREPARATION" ? "Current" : "Pending"}</b>
                       </article>
                       <article className={`${approvalStage === "QUALITY_REVIEW" ? "is-current" : ""}${selected.quality_reviewed_at ? " is-complete" : ""}`}>
                         <span><UserCheck size={17} /></span>
-                        <div><small>2 · Quality Manager</small><strong>Independent quality review</strong><p>Checks regulatory coverage, risk logic and audit independence. May return or forward; cannot give final approval.</p></div>
+                        <div><small>2 · Independent reviewer</small><strong>Independent quality review</strong><p>Checks regulatory coverage, risk logic and audit independence. May return or forward; cannot give final approval.</p></div>
                         <b>{selected.quality_reviewed_at ? "Reviewed" : approvalStage === "QUALITY_REVIEW" ? "Current" : "Pending"}</b>
                       </article>
                       <article className={`${approvalStage === "EXECUTIVE_APPROVAL" ? "is-current" : ""}${selected.approved_at ? " is-complete" : ""}`}>
                         <span><FileCheck2 size={17} /></span>
-                        <div><small>3 · Accountable Executive</small><strong>Final approval</strong><p>Accepts accountability and resources for the frozen revision. May approve or return; cannot edit the programme.</p></div>
+                        <div><small>3 · Final decision holder</small><strong>Final approval</strong><p>Accepts accountability and resources for the frozen revision. May approve or return; cannot edit the programme.</p></div>
                         <b>{selected.approved_at ? "Approved" : approvalStage === "EXECUTIVE_APPROVAL" ? "Current" : "Pending"}</b>
                       </article>
                     </section>
 
                     <div className="qms-audit-programme-flow__role-boundary">
                       <LockKeyhole size={16} />
-                      <span><strong>Separation of duties is enforced.</strong> The submitter cannot perform Quality review, the Quality Manager cannot final-approve, and the Accountable Executive cannot alter programme content.</span>
+                      <span><strong>Separation of duties is enforced.</strong> Current appointments, scoped mandates and the published policy determine who can decide. Active Admin View retains full tenant access and records the actual administrator on every decision.</span>
                     </div>
 
                     <section
@@ -2568,10 +2570,8 @@ const QmsAuditProgrammePageV2: React.FC = () => {
                                 disabled={
                                   !readiness.ready_for_approval ||
                                   actionReason.trim().length < 3 ||
-                                  qualityReviewMutation.isPending ||
-                                  selected.submitted_by_user_id === currentUser?.id
+                                  qualityReviewMutation.isPending
                                 }
-                                title={selected.submitted_by_user_id === currentUser?.id ? "A different Quality Manager must review a revision you submitted." : undefined}
                                 onClick={() => qualityReviewMutation.mutate("FORWARD")}
                               >
                                 <UserCheck size={14} /> Complete Quality review <ArrowRight size={14} />
@@ -2640,8 +2640,8 @@ const QmsAuditProgrammePageV2: React.FC = () => {
                       ) : null}
 
                       {approvalStage === "PREPARATION" && !canManage ? <small className="qms-audit-programme-flow__waiting">Waiting for a Quality Officer or Quality Manager to complete and submit the draft.</small> : null}
-                      {approvalStage === "QUALITY_REVIEW" && !canQualityReview ? <small className="qms-audit-programme-flow__waiting">Waiting for an independent Quality Manager. Quality Officers and AMO administrators cannot perform this decision.</small> : null}
-                      {approvalStage === "EXECUTIVE_APPROVAL" && !canApprove ? <small className="qms-audit-programme-flow__waiting">Waiting for the Accountable Executive. Quality personnel cannot give final approval.</small> : null}
+                      {approvalStage === "QUALITY_REVIEW" && !canQualityReview ? <small className="qms-audit-programme-flow__waiting">Waiting for the assigned independent reviewer. Organisational appointment, scope and authority are evaluated by the server.</small> : null}
+                      {approvalStage === "EXECUTIVE_APPROVAL" && !canApprove ? <small className="qms-audit-programme-flow__waiting">Waiting for the assigned final approver. Administrative access does not grant this decision.</small> : null}
                       {approvalStage === "READY_TO_PUBLISH" && !canManage ? <small className="qms-audit-programme-flow__waiting">Final approval is complete. A Quality Officer or Quality Manager must publish the controlled schedule.</small> : null}
                     </section>
 

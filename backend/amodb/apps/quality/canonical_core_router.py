@@ -2349,6 +2349,12 @@ def qms_workflow_action(
 ) -> dict[str, Any]:
     _reject_unknown_audit_operation(f"{module}/{record_id}/{action}")
     _require_governed_change_write(module)
+    if module in {"cars", "documents"}:
+        raise HTTPException(409, detail={
+            "code": "GOVERNED_WORKFLOW_REQUIRED",
+            "message": "Use the controlled CAR/RCA or Document Control workspace to retain evidence, revision and decision checks.",
+            "workflow": "car-rca" if module == "cars" else "document-control",
+        })
     action_config = _WORKFLOW_ACTIONS.get((module, action))
     if not action_config:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unsupported QMS workflow action.")

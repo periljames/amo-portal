@@ -1,4 +1,4 @@
-import { resolveDownloadFilename, saveDownloadedFile } from "../utils/downloads";
+import { downloadWithXhr, saveDownloadedFile } from "../utils/downloads";
 import { authHeaders, getCachedUser } from "./auth";
 import { getApiBaseUrl } from "./config";
 import { apiPostForm } from "./crs";
@@ -236,7 +236,10 @@ export async function previewPublicationUpload(tenantSlug: string, file: File): 
   const extension = extensionOf(file);
   const body = new FormData();
   body.append("file", file);
-  return apiPostForm<PublicationUploadPreview>(`/manuals/t/${encodeURIComponent(tenantSlug)}/upload-${extension}/preview`, body, { headers: authHeaders() });
+  return apiPostForm<PublicationUploadPreview>(`/manuals/t/${encodeURIComponent(tenantSlug)}/upload-${extension}/preview`, body, {
+    headers: authHeaders(),
+    offline: { queueMutation: false, allowStaleFallback: false },
+  });
 }
 
 export async function uploadPublicationRevision(tenantSlug: string, payload: PublicationUploadPayload): Promise<PublicationUploadResult> {
@@ -334,6 +337,17 @@ export async function searchPublicationReader(tenantSlug: string, manualId: stri
 }
 
 export function updatePublicationReaderPosition(tenantSlug: string, manualId: string, revisionId: string, payload: { page_number?: number | null; anchor_slug?: string | null; section_id?: string | null; scroll_percent?: number; zoom_percent?: number }): Promise<void> {
+  const saved = readCachedPublicationBootstrap(tenantSlug, manualId, revisionId);
+  if (saved) cachePublicationBootstrap(tenantSlug, manualId, revisionId, {
+    ...saved, read: { ...saved.read, progress: { ...saved.read.progress,
+      last_page_number: payload.page_number ?? saved.read.progress?.last_page_number,
+      last_anchor_slug: payload.anchor_slug ?? saved.read.progress?.last_anchor_slug,
+      last_section_id: payload.section_id ?? saved.read.progress?.last_section_id,
+      scroll_percent: payload.scroll_percent ?? saved.read.progress?.scroll_percent,
+      zoom_percent: payload.zoom_percent ?? saved.read.progress?.zoom_percent,
+    } },
+  });
+  if (navigator.onLine === false) return Promise.resolve();
   const path = `/manuals/t/${encodeURIComponent(tenantSlug)}/${encodeURIComponent(manualId)}/rev/${encodeURIComponent(revisionId)}/reader-position`;
   return authenticatedFetch(path, { method: "POST", body: JSON.stringify(payload), keepalive: true }).then(() => undefined);
 }
@@ -408,19 +422,27 @@ async function sha256Blob(blob: Blob): Promise<string> {
     .join("");
 }
 
-export async function fetchPublicationBlob(path: string): Promise<{ blob: Blob; size: number; filename?: string }> {
-  const response = await authenticatedFetch(path);
-  const blob = await response.blob();
-  const expectedSourceSha256 = String(response.headers.get("X-Source-SHA256") || "").trim().toLowerCase();
+export async function fetchPublicationBlob(path: string, onProgress?: (loaded: number, total?: number) => void): Promise<{ blob: Blob; size: number; filename?: string }> {
+  // Downloads need a timeout covering the complete binary body, not just the
+  // arrival of response headers. Keep this transfer separate from JSON caching.
+  const result = await downloadWithXhr({
+    url: /^https?:\/\//i.test(path) ? path : `${getApiBaseUrl()}${path}`,
+    headers: authHeaders(),
+    withCredentials: true,
+    timeoutMs: 60_000,
+    retries: 0,
+    fallbackFilename: "publication",
+    onProgress,
+  });
+  const expectedSourceSha256 = String(result.sourceSha256 || "").trim().toLowerCase();
+  if (!result.blob.size) throw new Error("The server returned an empty file. Retry the download.");
   if (expectedSourceSha256 && globalThis.crypto?.subtle) {
-    const actualSourceSha256 = await sha256Blob(blob);
+    const actualSourceSha256 = await sha256Blob(result.blob);
     if (actualSourceSha256 !== expectedSourceSha256) {
       throw new Error("The downloaded source failed its controlled-file checksum. Nothing was saved.");
     }
   }
-  const disposition = response.headers.get("Content-Disposition") || "";
-  const filename = disposition ? resolveDownloadFilename(disposition, "publication", blob.type) : undefined;
-  return { blob, size: blob.size, filename };
+  return { blob: result.blob, size: result.blob.size, filename: result.filename };
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {

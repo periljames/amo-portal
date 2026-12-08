@@ -219,7 +219,7 @@ def test_ai_connection(
             instructions="Return only the word CONNECTED. Do not add punctuation or explanation.",
             input_text="Verify this server-side AI provider connection.",
             model=payload.model,
-            max_output_tokens=64,
+            max_output_tokens=256,
         )
         mark_connection_test(
             db,

@@ -14,14 +14,13 @@ import {
 } from "react";
 import {
   AlertTriangle,
-  ArrowDown,
-  ArrowUp,
+  Download,
   Bookmark,
+  Link2,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  ChevronsRight,
-  Download,
+  MoreHorizontal,
   FilePenLine,
   HardDriveDownload,
   LoaderCircle,
@@ -84,6 +83,9 @@ import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import "./pdfReaderEngineV3.css";
 import "./pdfReaderDenseToolbar.css";
+import { getCachedUser } from "../../services/auth";
+import { readPagePreview, savePagePreview } from "./pdfPagePreviewCache";
+import { usePdfGestures, type PdfZoomAnchor } from "./usePdfGestures";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   "pdfjs-dist/build/pdf.worker.min.mjs",
@@ -159,6 +161,8 @@ export type PdfReaderCoreProps = {
   fileUrl: string;
   originalDownloadUrl?: string;
   originalDownloadLabel?: string;
+  favourite?: boolean;
+  onToggleFavourite?: () => void;
   printUrl?: string;
   title: string;
   filename?: string | null;
@@ -177,6 +181,7 @@ export type PdfReaderCoreProps = {
   onZoomChange?: (zoomPercent: number) => void;
   onAcroFormDetected?: (hasAcroForm: boolean) => void;
   onOutlineReady?: (items: PdfReaderOutlineItem[]) => void;
+  onDocumentSearchReady?: (search: (query: string, signal: AbortSignal) => Promise<PdfSearchResult[]>) => void;
   onSourceLoadError?: (error: unknown) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onSubmitWorkingCopy?: (file: File) => Promise<DocumentationRecord>;
@@ -255,11 +260,11 @@ function detectedFormPages(
 }
 
 function VirtualPdfPage({
+  previewKey,
   page,
   width,
   ratio,
   safeForm,
-  deferRender,
   query,
   searchOptions,
   uncontrolled,
@@ -275,11 +280,11 @@ function VirtualPdfPage({
   resolveInternalPage,
   onInternalPage,
 }: {
+  previewKey: string;
   page: number;
   width: number;
   ratio: number;
   safeForm: boolean;
-  deferRender: boolean;
   query: string;
   searchOptions: PdfSearchOptions;
   uncontrolled: boolean;
@@ -296,31 +301,70 @@ function VirtualPdfPage({
   onInternalPage: (page: number) => void;
 }) {
   const pageRef = useRef<HTMLElement | null>(null);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const previewSaved = useRef(false);
+  useEffect(() => {
+    setPreviewUrl("");
+    previewSaved.current = false;
+    if (!previewKey || safeForm) return;
+    let disposed = false;
+    let url = "";
+    void readPagePreview(previewKey).then(blob => {
+      if (disposed || !blob) return;
+      url = URL.createObjectURL(blob);
+      setPreviewUrl(url);
+    });
+    return () => { disposed = true; if (url) URL.revokeObjectURL(url); };
+  }, [previewKey, safeForm]);
   const annotationGenerationRef = useRef(0);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState("");
-  const [renderRequested, setRenderRequested] = useState(() => !deferRender);
+  useEffect(() => {
+    if (!ready || !previewKey || safeForm || previewSaved.current) return;
+    const capture = () => {
+      const canvas = pageRef.current?.querySelector<HTMLCanvasElement>("canvas");
+      if (!canvas) return;
+      previewSaved.current = true;
+      void savePagePreview(previewKey, canvas);
+    };
+    if (window.requestIdleCallback) {
+      const idle = window.requestIdleCallback(capture);
+      return () => window.cancelIdleCallback(idle);
+    }
+    const timer = window.setTimeout(capture, 250);
+    return () => window.clearTimeout(timer);
+  }, [previewKey, ready, safeForm]);
+  const [renderRequested, setRenderRequested] = useState(() => active);
   const [internalTargets, setInternalTargets] = useState<Record<string, PdfItemClickTarget>>({});
   const [internalPages, setInternalPages] = useState<Record<string, number>>({});
-  // Keep the PDF.js raster stable for the lifetime of a mounted virtual page.
-  // Zoom and viewport resize are presentation-only transforms, so changing the
-  // percentage never asks PDF.js to rebuild an already-rendered canvas. Pages
-  // render once at the width they have when mounted; newly mounted pages use the
-  // current width. This keeps zoom instant and leaves page decoding/raster work
-  // entirely on the client without a render loop on every control change.
-  const [rasterWidth] = useState(() => Math.max(1, width));
+  // Transform immediately during zoom, then rasterise at the settled width.
+  // A permanently stretched first canvas makes source images and fine print blur.
+  const [rasterWidth, setRasterWidth] = useState(() => Math.max(1, width));
+  useEffect(() => {
+    if (Math.abs(width / rasterWidth - 1) < 0.04) return;
+    const timer = window.setTimeout(() => setRasterWidth(Math.max(1, width)), active ? 160 : 320);
+    return () => window.clearTimeout(timer);
+  }, [active, rasterWidth, width]);
 
   const textRenderer = useCallback(({ str }: { str: string }) => (
     highlightPdfText(str, query, searchOptions, false)
   ), [query, searchOptions]);
-  const renderTextLayer = !deferRender && (active || Boolean(query.trim()));
-  const renderAnnotationLayer = !deferRender && (active || safeForm);
+  // Keep layers mounted across page transitions; rebuilding selectable text and
+  // link annotations on every wheel crossing stalls the main thread.
+  const renderTextLayer = ready || Boolean(query.trim());
+  const renderAnnotationLayer = ready || safeForm;
 
   useEffect(() => {
-    if (deferRender || renderRequested) return;
-    const frame = window.requestAnimationFrame(() => setRenderRequested(true));
-    return () => window.cancelAnimationFrame(frame);
-  }, [deferRender, renderRequested]);
+    if (renderRequested) return;
+    // Paint the reading page first. Nearby pages warm only when the browser
+    // has idle time, rather than competing with the first visible canvas.
+    if (!active && typeof window.requestIdleCallback === "function") {
+      const idle = window.requestIdleCallback(() => setRenderRequested(true), { timeout: 150 });
+      return () => window.cancelIdleCallback(idle);
+    }
+    const timer = window.setTimeout(() => setRenderRequested(true), active ? 0 : 40);
+    return () => window.clearTimeout(timer);
+  }, [active, renderRequested]);
 
   useEffect(() => {
     if (!ready || !pageRef.current) return;
@@ -370,15 +414,14 @@ function VirtualPdfPage({
         if (safeForm && (event.target as HTMLElement).closest(".annotationLayer")) onEdited(page);
       }}
     >
-      {!ready ? (
+      {!ready && previewUrl ? <img src={previewUrl} alt="" aria-hidden="true" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "fill", pointerEvents: "none", zIndex: 2 }} /> : null}
+      {!ready && !previewUrl ? (
         <div className="pdfv3-page-skeleton" role="status" aria-label={`Rendering page ${page}`}>
           {failed ? (
             <>
               <AlertTriangle size={18} />
               <span>{failed}</span>
             </>
-          ) : deferRender && !renderRequested ? (
-            <span>Page {page}</span>
           ) : (
             <>
               <LoaderCircle className="is-spinning" size={18} />
@@ -477,6 +520,8 @@ export default function PdfReaderCoreV4({
   fileUrl,
   originalDownloadUrl,
   originalDownloadLabel,
+  favourite,
+  onToggleFavourite,
   printUrl,
   title,
   filename,
@@ -494,6 +539,7 @@ export default function PdfReaderCoreV4({
   onZoomChange,
   onAcroFormDetected,
   onOutlineReady,
+  onDocumentSearchReady,
   onSourceLoadError,
   onDirtyChange,
   onSubmitWorkingCopy,
@@ -515,6 +561,7 @@ export default function PdfReaderCoreV4({
   const currentPageRef = useRef(Math.max(1, initialPage));
   const appliedExternalNavigationRef = useRef("");
   const documentLoadedRef = useRef(false);
+  const restoredPageRef = useRef<number | null>(null);
   const pendingPageRef = useRef<number | null>(null);
   const navigationTimerRef = useRef<number | null>(null);
   const scrollFrameRef = useRef<number | null>(null);
@@ -529,14 +576,28 @@ export default function PdfReaderCoreV4({
   const [pageOriginalWidths, setPageOriginalWidths] = useState<Record<number, number>>({});
   const [hostSize, setHostSize] = useState({ width: 0, height: 0 });
   const [zoom, setZoom] = useState(clampPdfZoom(initialZoom));
-  const [fitMode, setFitMode] = useState<PdfScaleMode>(initialZoom === 100 ? "AUTO" : "CUSTOM");
+  const [fitMode, setFitMode] = useState<PdfScaleMode>(() => window.matchMedia("(max-width: 650px)").matches ? "WIDTH" : initialZoom === 100 ? "AUTO" : "CUSTOM");
   const [formPages, setFormPages] = useState<number[]>([]);
   const [formDetectedByDocument, setFormDetectedByDocument] = useState(false);
   const [editedPages, setEditedPages] = useState<number[]>([]);
   const [dirty, setDirty] = useState(false);
+  const [formHintVisible, setFormHintVisible] = useState(false);
   const [draftState, setDraftState] = useState<"" | "SAVING" | "SAVED" | "ERROR">("");
+  useEffect(() => {
+    if (!dirty) return;
+    setFormHintVisible(true);
+    const timer = window.setTimeout(() => setFormHintVisible(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [dirty]);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
+  const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
+  const originalTransferRef = useRef<{ key: string; promise: ReturnType<typeof fetchPublicationBlob> } | null>(null);
+  const [preparedDownload, setPreparedDownload] = useState<{ url: string; filename: string; kind: "original" | "viewing" } | null>(null);
+  useEffect(() => () => {
+    if (preparedDownload) URL.revokeObjectURL(preparedDownload.url);
+  }, [preparedDownload]);
+  useEffect(() => { setPreparedDownload(null); }, [fileUrl]);
   const [busy, setBusy] = useState<"" | "ORIGINAL" | "WORKING" | "FLATTEN" | "SUBMIT">("");
   const [record, setRecord] = useState<DocumentationRecord | null>(null);
   const [searchOpen, setSearchOpen] = useState(Boolean(initialSearchQuery));
@@ -557,7 +618,6 @@ export default function PdfReaderCoreV4({
   // A requested distant page must remain mounted while the virtualizer catches
   // up with the scroll offset and PDF.js completes its first raster.
   const [navigationTarget, setNavigationTarget] = useState<number | null>(null);
-  const [fastScrolling, setFastScrolling] = useState(false);
   const fastScrollingRef = useRef(false);
   const scrollSettleTimerRef = useRef<number | null>(null);
   const [viewLinkCopied, setViewLinkCopied] = useState(false);
@@ -580,9 +640,8 @@ export default function PdfReaderCoreV4({
 
   const measuredRatios = Object.values(pageRatios);
   const measuredWidths = Object.values(pageOriginalWidths);
-  const fallbackRatio = pageRatios[currentPage] || pageRatios[1] || measuredRatios[0] || 1.414;
-  const fallbackActualWidth = pageOriginalWidths[currentPage]
-    || pageOriginalWidths[1]
+  const fallbackRatio = pageRatios[1] || measuredRatios[0] || 1.414;
+  const fallbackActualWidth = pageOriginalWidths[1]
     || measuredWidths[0]
     || 612;
   const availableWidth = Math.max(1, Math.min(1800, hostSize.width - (compact ? 16 : 34)));
@@ -608,6 +667,16 @@ export default function PdfReaderCoreV4({
   const pageWidth = pageWidthFor(currentPage);
   const viewportReady = hostSize.width > 0 && hostSize.height > 0;
 
+  const gestureAnchorRef = useRef<PdfZoomAnchor | null>(null);
+  const touchInput = usePdfGestures(viewportRef, Math.round(pageWidth / Math.max(1, currentActualWidth) * 100), (value, anchor) => {
+    gestureAnchorRef.current = anchor;
+    pendingPageRef.current = null;
+    setNavigationTarget(null);
+    if (navigationTimerRef.current !== null) window.clearTimeout(navigationTimerRef.current);
+    setFitMode("CUSTOM");
+    setZoom(clampPdfZoom(value));
+  });
+
   const rangeExtractor = useCallback((range: Range) => {
     const visible = defaultRangeExtractor(range);
     const retained = hotIndexes.filter((index) => index >= 0 && index < pageCount);
@@ -619,11 +688,14 @@ export default function PdfReaderCoreV4({
 
   const virtualizer = useVirtualizer({
     count: pageCount,
+    initialRect: { width: Math.max(1, hostSize.width), height: Math.max(320, hostSize.height) },
     getScrollElement: () => viewportRef.current,
     estimateSize: (index) => (
       Math.round(pageWidthFor(index + 1) * (pageRatios[index + 1] || fallbackRatio)) + PAGE_GAP
     ),
-    overscan: fastScrolling ? 0 : profile.renderRadius,
+    useAnimationFrameWithResizeObserver: true,
+    useScrollendEvent: "onscrollend" in window,
+    overscan: profile.renderRadius,
     rangeExtractor,
     getItemKey: (index) => index + 1,
   });
@@ -664,13 +736,13 @@ export default function PdfReaderCoreV4({
     onPageChange?.(next);
 
     if (!fastScrollingRef.current) {
-      setHotIndexes(() => {
+      setHotIndexes((previous) => {
         const candidates: number[] = [];
         for (let distance = 0; distance <= profile.renderRadius; distance += 1) {
           if (distance === 0) candidates.push(next - 1);
           else candidates.push(next - 1 + distance, next - 1 - distance);
         }
-        return [...new Set(candidates)]
+        return [...new Set([...candidates, ...previous])]
           .filter((index) => index >= 0 && index < pageCount)
           .slice(0, profile.hotPageLimit);
       });
@@ -704,16 +776,15 @@ export default function PdfReaderCoreV4({
 
   const handleViewportScroll = useCallback(() => {
     // A programmatic deep jump generates scroll events while virtual row
-    // measurements settle. Unlike a user fling it MUST continue rendering
-    // its requested PDF page instead of entering fast-scroll defer mode.
+    // measurements settle. Keep its requested render window pinned until ready.
     if (pendingPageRef.current !== null) {
       schedulePhysicalSync();
       return;
     }
     if (!fastScrollingRef.current) {
       fastScrollingRef.current = true;
-      setFastScrolling(true);
-      setHotIndexes([]);
+      // Retain the bounded warm canvases during scrolling; dropping them here
+      // forces adjacent pages to rasterise again on every wheel gesture.
     }
     if (scrollSettleTimerRef.current !== null) {
       window.clearTimeout(scrollSettleTimerRef.current);
@@ -721,18 +792,17 @@ export default function PdfReaderCoreV4({
     scrollSettleTimerRef.current = window.setTimeout(() => {
       scrollSettleTimerRef.current = null;
       fastScrollingRef.current = false;
-      setFastScrolling(false);
       const page = currentPageRef.current;
       const candidates: number[] = [];
       for (let distance = 0; distance <= profile.renderRadius; distance += 1) {
         if (distance === 0) candidates.push(page - 1);
         else candidates.push(page - 1 + distance, page - 1 - distance);
       }
-      setHotIndexes(
-        [...new Set(candidates)]
+      setHotIndexes((previous) => (
+        [...new Set([...candidates, ...previous])]
           .filter((index) => index >= 0 && index < pageCount)
-          .slice(0, profile.hotPageLimit),
-      );
+          .slice(0, profile.hotPageLimit)
+      ));
     }, 90);
     schedulePhysicalSync();
   }, [pageCount, profile.hotPageLimit, profile.renderRadius, schedulePhysicalSync]);
@@ -743,7 +813,6 @@ export default function PdfReaderCoreV4({
     pendingPageRef.current = page;
     setNavigationTarget(page);
     fastScrollingRef.current = false;
-    setFastScrolling(false);
     currentPageRef.current = page;
     setCurrentPage(page);
     setPageInput(String(page));
@@ -929,6 +998,26 @@ export default function PdfReaderCoreV4({
     virtualizer.measure();
   }, [availableHeight, availableWidth, fitMode, pageOriginalWidths, pageRatios, virtualizer, zoom]);
 
+  useLayoutEffect(() => {
+    if (!documentLoadedRef.current || !viewportReady) return;
+    // Changing scale or opening navigation must retain the physical reading
+    // page before the resized virtual rows can publish an unrelated page.
+    const anchor = gestureAnchorRef.current;
+    if (anchor) {
+      gestureAnchorRef.current = null;
+      virtualizer.measure();
+      window.requestAnimationFrame(() => {
+        const viewport = viewportRef.current;
+        if (!viewport) return;
+        viewport.scrollTop = anchor.top * anchor.ratio + anchor.y * (anchor.ratio - 1);
+        viewport.scrollLeft = anchor.left * anchor.ratio + anchor.x * (anchor.ratio - 1);
+        schedulePhysicalSync();
+      });
+    } else jump(currentPageRef.current, "auto");
+    // The geometry/scale change is the trigger; jump itself follows measurements.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [availableHeight, availableWidth, fitMode, zoom]);
+
   useEffect(() => {
     const percent = Math.max(1, Math.round((pageWidth / Math.max(1, currentActualWidth)) * 100));
     onZoomChange?.(fitMode === "CUSTOM" ? zoom : percent);
@@ -1005,20 +1094,26 @@ export default function PdfReaderCoreV4({
     jump(navigationRequest.page, "auto");
   }, [fileUrl, jump, navigationRequest?.page, navigationRequest?.token, pageCount]);
 
+  const hashNavigationRef = useRef(jump);
+  hashNavigationRef.current = jump;
   useEffect(() => {
     if (!pageCount) return;
     const openHashDestination = () => {
       const match = window.location.hash.match(/^#pdf-page-(\d+)$/i);
       if (!match) return;
-      jump(Number(match[1]), "auto");
+      hashNavigationRef.current(Number(match[1]), "auto");
     };
     openHashDestination();
     window.addEventListener("hashchange", openHashDestination);
     return () => window.removeEventListener("hashchange", openHashDestination);
-  }, [jump, pageCount]);
+  }, [fileUrl, pageCount]);
 
   const loadDocument = useCallback((pdf: PdfDocumentHandle) => {
+    // React-PDF can re-run this effect when a parent's callback changes.
+    // Reinitialising the same proxy resets measurements and creates a render loop.
+    if (documentLoadedRef.current && pdfRef.current === pdf) return;
     pdfRef.current = pdf;
+    onDocumentSearchReady?.((value, signal) => searchPdfDocument(pdf, value, { caseSensitive: false, wholeWord: false }, signal));
     const count = Math.max(1, Number(pdf.numPages || 1));
     const restored = clampPdfValue(
       documentLoadedRef.current ? currentPageRef.current : initialPage,
@@ -1041,7 +1136,7 @@ export default function PdfReaderCoreV4({
     }
 
     Promise.all([
-      pdf.getFieldObjects?.().catch(() => null) || null,
+      capabilities.has_acroform ? (pdf.getFieldObjects?.().catch(() => null) || null) : null,
       resolveOutline(pdf),
     ]).then(([fields, outline]) => {
       const pages = detectedFormPages(fields, count);
@@ -1050,10 +1145,7 @@ export default function PdfReaderCoreV4({
       onOutlineReady?.(outline);
     }).catch(() => undefined);
 
-    window.requestAnimationFrame(() => {
-      virtualizer.scrollToIndex(restored - 1, { align: "start", behavior: "auto" });
-      schedulePhysicalSync();
-    });
+    restoredPageRef.current = restored;
   }, [
     initialPage,
     markEdited,
@@ -1061,6 +1153,18 @@ export default function PdfReaderCoreV4({
     schedulePhysicalSync,
     virtualizer,
   ]);
+
+  useEffect(() => {
+    const page = restoredPageRef.current;
+    if (!page || !viewportReady || pageCount < page || virtualizer.getTotalSize() <= 0) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (!viewportRef.current?.clientHeight) return;
+      restoredPageRef.current = null;
+      virtualizer.scrollToIndex(page - 1, { align: "start", behavior: "auto" });
+      schedulePhysicalSync();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [pageCount, viewportReady, virtualizer, schedulePhysicalSync]);
 
   const resolvePdfTargetPage = useCallback(async (
     target: PdfItemClickTarget,
@@ -1115,6 +1219,7 @@ export default function PdfReaderCoreV4({
   ): Promise<void> => {
     setBusy(kind);
     setActionError("");
+    setDownloadProgress(null);
     try {
       await action();
     } catch (error) {
@@ -1124,8 +1229,45 @@ export default function PdfReaderCoreV4({
     }
   };
 
+  const prepareOriginalDownload = useCallback(() => {
+    const path = originalDownloadUrl || fileUrl;
+    const key = JSON.stringify([path, capabilities.source_sha256, identity.tenant, identity.manualId, identity.revisionId]);
+    if (originalTransferRef.current?.key === key) return originalTransferRef.current.promise;
+    const promise = fetchPublicationBlob(path, (loaded, total) => setDownloadProgress(total ? Math.min(100, Math.round(100 * loaded / total)) : null));
+    originalTransferRef.current = { key, promise };
+    void promise.catch(() => {
+      if (originalTransferRef.current?.promise === promise) originalTransferRef.current = null;
+    });
+    return promise;
+  }, [originalDownloadUrl, fileUrl, capabilities.source_sha256, identity.tenant, identity.manualId, identity.revisionId]);
+
+  useEffect(() => {
+    if (!capabilities.can_download_original || !capabilities.source_sha256 || navigator.onLine === false) return;
+    let active = true;
+    const prepare = () => {
+      void prepareOriginalDownload().then(result => {
+        if (!active) return;
+        setPreparedDownload({ url: URL.createObjectURL(result.blob), filename: result.filename || outputName, kind: "original" });
+      }).catch(() => { /* Explicit download remains available for retry. */ });
+    };
+    const idle = typeof window.requestIdleCallback === "function" ? window.requestIdleCallback(prepare, { timeout: 1500 }) : null;
+    const timer = idle === null ? window.setTimeout(prepare, 500) : null;
+    return () => {
+      active = false;
+      if (idle !== null) window.cancelIdleCallback(idle);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [prepareOriginalDownload, capabilities.can_download_original, capabilities.source_sha256, outputName]);
+
   const downloadOriginal = () => perform("ORIGINAL", async () => {
-    const result = await fetchPublicationBlob(originalDownloadUrl || fileUrl);
+    const result = await prepareOriginalDownload();
+    setPreparedDownload({ url: URL.createObjectURL(result.blob), filename: result.filename || outputName, kind: "original" });
+    downloadBlob(result.blob, result.filename || outputName);
+  });
+
+  const downloadViewingPdf = () => perform("ORIGINAL", async () => {
+    const result = await fetchPublicationBlob(printUrl || fileUrl, (loaded, total) => setDownloadProgress(total ? Math.min(100, Math.round(100 * loaded / total)) : null));
+    setPreparedDownload({ url: URL.createObjectURL(result.blob), filename: result.filename || outputName, kind: "viewing" });
     downloadBlob(result.blob, result.filename || outputName);
   });
 
@@ -1318,8 +1460,15 @@ export default function PdfReaderCoreV4({
   return (
     <section
       ref={hostRef}
+      data-input={touchInput ? "touch" : "mouse"}
       className={`pdfv3-reader pdfv4-reader${compact ? " is-compact" : ""}${safeForm ? " is-form-active" : ""}`}
       onKeyDown={(event: ReactKeyboardEvent<HTMLElement>) => {
+        if ((event.ctrlKey || event.metaKey) && ["+", "=", "-", "0"].includes(event.key)) {
+          event.preventDefault();
+          if (event.key === "0") setFitMode("WIDTH");
+          else adjustZoom(event.key === "-" ? -10 : 10);
+          return;
+        }
         if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f") return;
         event.preventDefault();
         setSearchOpen(true);
@@ -1348,14 +1497,14 @@ export default function PdfReaderCoreV4({
           >
             <Search size={16} />
           </button>
-          <button
+          {!touchInput ? <><button
             type="button"
             aria-label="Previous page"
             title="Previous page"
             onClick={() => jump(currentPage - 1)}
             disabled={currentPage <= 1}
           >
-            <ArrowUp size={16} />
+            <ChevronLeft size={16} />
           </button>
           <button
             type="button"
@@ -1364,8 +1513,8 @@ export default function PdfReaderCoreV4({
             onClick={() => jump(currentPage + 1)}
             disabled={!pageCount || currentPage >= pageCount}
           >
-            <ArrowDown size={16} />
-          </button>
+            <ChevronRight size={16} />
+          </button></> : null}
           <input
             value={pageInput}
             aria-label="Page number"
@@ -1399,10 +1548,10 @@ export default function PdfReaderCoreV4({
               if (next.zoom !== undefined) setZoom(next.zoom);
             }}
           >
-            <option value="AUTO">Automatic Zoom</option>
-            <option value="ACTUAL">Actual Size</option>
-            <option value="PAGE">Page Fit</option>
-            <option value="WIDTH">Page Width</option>
+            <option value="AUTO">Auto fit</option>
+            <option value="ACTUAL">100%</option>
+            <option value="PAGE">Fit page</option>
+            <option value="WIDTH">Fit width</option>
             {hasCustomStep ? <option value={String(zoom)}>{zoom}%</option> : null}
             {PDF_ZOOM_STEPS.map((step) => (
               <option key={step} value={String(step)}>{step}%</option>
@@ -1411,6 +1560,21 @@ export default function PdfReaderCoreV4({
         </div>
 
         <div className="pdfv3-actions">
+          <details className="pdfv3-menu pdfv3-download-menu">
+            <summary aria-label="Download document" title="Download document"><Download size={18} /></summary>
+            <div>
+              {preparedDownload?.kind === "original" && capabilities.can_download_original
+                ? <a className="pdfv3-save-download" href={preparedDownload.url} download={preparedDownload.filename}><Download size={15} />Download {originalDownloadLabel || "Original PDF"}</a>
+                : <button type="button" disabled={Boolean(busy) || !capabilities.can_download_original} onClick={() => void downloadOriginal()}>{busy === "ORIGINAL" ? <LoaderCircle className="is-spinning" size={15} /> : <Download size={15} />}{busy === "ORIGINAL" ? (downloadProgress === null ? "Preparing download..." : `Downloading ${downloadProgress}%`) : originalDownloadLabel || "Original PDF"}</button>}
+              {originalDownloadUrl && originalDownloadUrl !== printUrl && /DOCX|DOC|ODT|RTF/i.test(originalDownloadLabel || "") ? (
+                preparedDownload?.kind === "viewing" && capabilities.can_download_original
+                  ? <a className="pdfv3-save-download" href={preparedDownload.url} download={preparedDownload.filename}><Download size={15} />Save viewing PDF</a>
+                  : <button type="button" disabled={Boolean(busy) || !capabilities.can_download_original} onClick={() => void downloadViewingPdf()}>Viewing PDF</button>
+              ) : null}
+              {actionError ? <small className="pdfv3-download-ready" role="alert">{actionError}</small> : null}
+            </div>
+          </details>
+          {onToggleFavourite ? <button type="button" aria-label={favourite ? "Remove favourite" : "Favourite document"} title={favourite ? "Remove favourite" : "Favourite document"} aria-pressed={Boolean(favourite)} onClick={onToggleFavourite}><Bookmark size={18} fill={favourite ? "currentColor" : "none"} /></button> : null}
           {offlineControl?.supported ? (
             <details className="pdfv3-menu pdfv3-offline-menu">
               <summary
@@ -1443,36 +1607,16 @@ export default function PdfReaderCoreV4({
               </div>
             </details>
           ) : null}
-          <button
-            type="button"
-            aria-label={viewLinkCopied ? "Current view link copied" : "Copy current view link"}
-            title={viewLinkCopied ? "Current view link copied" : "Copy current view link"}
-            onClick={() => void copyCurrentView()}
-          >
-            <Bookmark size={16} fill={viewLinkCopied ? "currentColor" : "none"} />
-          </button>
-          <button
-            type="button"
-            aria-label="Print PDF"
-            title="Print PDF"
-            disabled={Boolean(busy)}
-            onClick={() => void printDocument()}
-          >
-            <Printer size={16} />
-          </button>
           <details className="pdfv3-menu">
-            <summary aria-label="Download" title="Download">
-              <Download size={16} />
+            <summary aria-label="Document tools and downloads" title="Document tools and downloads">
+              <MoreHorizontal size={18} />
             </summary>
             <div>
-              <button
-                type="button"
-                disabled={Boolean(busy) || !capabilities.can_download_original}
-                onClick={() => void downloadOriginal()}
-              >
-                {originalDownloadLabel || "Original PDF"}
-              </button>
-              <button
+              {offlineControl?.supported ? <button type="button" disabled={offlineControl.state === "CHECKING" || offlineControl.state === "SAVING" || offlineControl.state === "AVAILABLE"} onClick={() => void offlineControl.onSave()}>{offlineControl.state === "AVAILABLE" ? "Available offline" : offlineControl.state === "SAVING" ? "Saving offline…" : "Save for offline use"}</button> : null}
+              <button type="button" onClick={() => window.dispatchEvent(new Event("portal:open-offline-panel"))}>Connection &amp; sync</button>
+              <button type="button" onClick={() => void copyCurrentView()}><Link2 size={15} />{viewLinkCopied ? "Link copied" : "Copy page link"}</button>
+              <button type="button" disabled={Boolean(busy)} onClick={() => void printDocument()}><Printer size={15} />Print PDF</button>
+              {capabilities.can_download_working ? <button
                 type="button"
                 disabled={
                   Boolean(busy)
@@ -1482,8 +1626,8 @@ export default function PdfReaderCoreV4({
                 onClick={() => void downloadWorking()}
               >
                 Editable PDF
-              </button>
-              <button
+              </button> : null}
+              {capabilities.can_flatten ? <button
                 type="button"
                 disabled={
                   Boolean(busy)
@@ -1494,7 +1638,9 @@ export default function PdfReaderCoreV4({
                 onClick={() => void downloadCompleted()}
               >
                 Completed form pages{editedPages.length ? ` (${editedPages.length})` : ""}
-              </button>
+              </button> : null}
+              {capabilities.document_mode === "REFERENCE" ? <small>Reference publication. Changes require a new controlled revision.</small> : null}
+              {capabilities.inspection_diagnostic ? <details><summary>Document Control diagnostics</summary><small>{capabilities.inspection_diagnostic}</small></details> : null}
             </div>
           </details>
           <button
@@ -1505,9 +1651,9 @@ export default function PdfReaderCoreV4({
           >
             {fullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
           </button>
-          <details className="pdfv3-menu">
+          {(capabilities.can_submit || draft || dirty) ? <details className="pdfv3-menu">
             <summary aria-label="Tools" title="Tools">
-              <ChevronsRight size={18} />
+              <MoreHorizontal size={18} />
             </summary>
             <div>
               {capabilities.can_submit ? (
@@ -1522,7 +1668,7 @@ export default function PdfReaderCoreV4({
                 </button>
               ) : null}
             </div>
-          </details>
+          </details> : null}
         </div>
       </header>
 
@@ -1602,22 +1748,22 @@ export default function PdfReaderCoreV4({
         </div>
       ) : null}
 
-      {capabilities.unsupported_reason && !safeForm ? (
+      {capabilities.unsupported_reason && formDetected && !safeForm && capabilities.document_mode !== "REFERENCE" ? (
         <div className="pdfv3-notice">
           <AlertTriangle size={16} />
-          {capabilities.unsupported_reason}
+          Interactive form features are unavailable. Contact Document Control if you need to complete this form.
         </div>
       ) : null}
-      {formDetected && !safeForm && !capabilities.unsupported_reason ? (
+      {formDetected && !safeForm && !capabilities.unsupported_reason && capabilities.document_mode !== "REFERENCE" ? (
         <div className="pdfv3-notice">
           <AlertTriangle size={16} />
           This PDF contains form fields, but controlled form execution is unavailable.
         </div>
       ) : null}
-      {safeForm ? (
-        <div className="pdfv3-notice pdfv3-notice--form">
+      {safeForm && (formHintVisible || draftState === "ERROR") ? (
+        <div className="pdfv3-notice pdfv3-notice--form" role="status">
           <FilePenLine size={16} />
-          Fields are active. Entries remain in a local working copy until download or submission.
+          {draftState === "ERROR" ? "Your changes could not be saved on this device. Download a copy before leaving." : "Editing a local copy. Download or submit when ready."}
           <small>
             {draftState === "SAVING"
               ? "Saving…"
@@ -1652,6 +1798,8 @@ export default function PdfReaderCoreV4({
       <div
         ref={viewportRef}
         className="pdfv3-viewport"
+        tabIndex={0}
+        aria-label="Document pages"
         onWheelCapture={() => {
           // Physical scrolling is an explicit user navigation decision. A
           // preceding Contents/deep-link jump must not retain authority over
@@ -1715,11 +1863,11 @@ export default function PdfReaderCoreV4({
                 >
                   <VirtualPdfPage
                     key={page}
+                    previewKey={!safeForm && (capabilities.reader_source_sha256 || capabilities.source_sha256) ? JSON.stringify([identity.userId || getCachedUser()?.id, identity.tenant, identity.manualId, identity.revisionId, capabilities.reader_source_sha256 || capabilities.source_sha256, page]) : ""}
                     page={page}
                     width={pageWidthFor(page)}
                     ratio={ratio}
                     safeForm={safeForm}
-                    deferRender={fastScrolling}
                     query={query}
                     searchOptions={searchOptions}
                     uncontrolled={uncontrolled}

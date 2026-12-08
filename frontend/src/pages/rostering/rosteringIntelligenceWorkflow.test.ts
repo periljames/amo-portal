@@ -9,7 +9,7 @@ function readSource(relativePath: string): string {
 }
 
 const setupSource = readSource("./components/RosteringSetupWorkspace.tsx");
-const workforceOperationsSource = readSource("./components/WorkforceOperationsWorkspace.tsx");
+const workforceOperationsSource = readSource("../people/components/WorkforceOperationsWorkspace.tsx");
 const periodSource = readSource("./components/RosterPeriodQuickActions.tsx");
 const plannerSource = readSource("./components/RosterPlannerV2.tsx");
 const rosterServiceSource = readSource("../../services/rostering.ts");

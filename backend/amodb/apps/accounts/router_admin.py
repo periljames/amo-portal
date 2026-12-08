@@ -2112,16 +2112,17 @@ def create_user_admin(
             db,
             payload,
             allow_standing_admin=bool(current_user.is_superuser),
+            commit=False,
         )
+        if payload.initial_appointment:
+            from ..workforce.employee_onboarding import appoint_new_employee
+            appoint_new_employee(db, actor=current_user, user=user, appointment=payload.initial_appointment)
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         )
-    if personnel_profile is not None:
-        personnel_profile.gender = None if payload.gender == "UNSPECIFIED" else payload.gender
-        db.add(personnel_profile)
-        db.commit()
     access_control.attach_user_access(db, user)
     audit_services.log_event(
         db,
@@ -2133,6 +2134,7 @@ def create_user_admin(
         after={"email": user.email, "role": user.role, "is_active": user.is_active},
         metadata={"module": "accounts"},
     )
+    db.commit()
     return user
 
 
@@ -2668,31 +2670,6 @@ def command_schedule_review(
     return schemas.UserCommandResult(user_id=user.id, command="schedule-review", status="ok", effective_at=now, task_id=task.id)
 
 
-def _apply_leave_status(
-    db: Session,
-    *,
-    amo_id: str,
-    user_id: str,
-    status_value: str,
-    note: Optional[str],
-    effective_from: Optional[datetime],
-    effective_to: Optional[datetime],
-    actor_user_id: Optional[str],
-) -> None:
-    from amodb.apps.quality import models as quality_models
-
-    item = quality_models.UserAvailability(
-        amo_id=amo_id,
-        user_id=user_id,
-        status=quality_models.UserAvailabilityStatus(status_value),
-        effective_from=effective_from or datetime.now(timezone.utc),
-        effective_to=effective_to,
-        note=(note or '').strip() or None,
-        updated_by_user_id=actor_user_id,
-    )
-    db.add(item)
-
-
 @router.post(
     "/users/bulk",
     response_model=schemas.BulkUserActionResult,
@@ -2789,19 +2766,9 @@ def bulk_user_action(
                 raise HTTPException(status_code=400, detail='Selected group does not belong to every chosen user.')
             existing = db.query(models.UserGroupMember).filter(models.UserGroupMember.group_id == target_group.id, models.UserGroupMember.user_id == user.id).first()
             if not existing:
-                db.add(models.UserGroupMember(group_id=target_group.id, user_id=user.id, added_by_user_id=current_user.id, member_role='member'))
+                db.add(models.UserGroupMember(amo_id=user.amo_id, group_id=target_group.id, user_id=user.id, added_by_user_id=current_user.id, member_role='member'))
         elif payload.action == 'remove_group':
             db.query(models.UserGroupMember).filter(models.UserGroupMember.group_id == target_group.id, models.UserGroupMember.user_id == user.id).delete(synchronize_session=False)
-        elif payload.action == 'schedule_leave':
-            _apply_leave_status(
-                db, amo_id=user.amo_id, user_id=user.id, status_value='ON_LEAVE', note=payload.note,
-                effective_from=payload.effective_from, effective_to=payload.effective_to, actor_user_id=current_user.id
-            )
-        elif payload.action == 'return_from_leave':
-            _apply_leave_status(
-                db, amo_id=user.amo_id, user_id=user.id, status_value='ON_DUTY', note=payload.note,
-                effective_from=payload.effective_from, effective_to=payload.effective_to, actor_user_id=current_user.id
-            )
         else:
             raise HTTPException(status_code=400, detail='Unsupported bulk action.')
         services.sync_regulated_postholder_assignment(db, user)
@@ -2815,155 +2782,6 @@ def bulk_user_action(
         processed=len(affected_ids),
         affected_user_ids=affected_ids,
         detail=f'Bulk action {payload.action} completed for {len(affected_ids)} user(s).',
-    )
-
-
-@router.post(
-    "/users/{user_id}/employment-actions",
-    response_model=schemas.UserEmploymentActionResult,
-    summary="Apply a lifecycle or leave action to one user",
-)
-def user_employment_action(
-    user_id: str,
-    payload: schemas.UserEmploymentActionRequest,
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(require_admin),
-):
-    user = _get_managed_user_or_404(db, current_user=current_user, user_id=user_id)
-    profile = _get_personnel_profile_for_user(db, user=user)
-    if payload.role is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail='Employment actions change Workforce records; assign a governed access profile separately.',
-        )
-    _protect_tenant_admin_continuity(
-        db,
-        actor=current_user,
-        users=[user],
-        resulting_active=False if payload.action == 'resign' else None,
-        resulting_role=payload.role,
-    )
-    department_name = None
-    if payload.department_id:
-        dept = db.query(models.Department).filter(models.Department.id == payload.department_id).first()
-        if not dept or dept.amo_id != user.amo_id:
-            raise HTTPException(status_code=400, detail='Department not found in the selected tenant scope.')
-        user.department_id = dept.id
-        department_name = dept.name
-
-    if payload.position_title is not None:
-        user.position_title = (payload.position_title or '').strip() or None
-    action = payload.action
-    lifecycle_start = payload.effective_from.date() if payload.effective_from else None
-    reemployment_contract_id = None
-    if action == 'new_hire':
-        user.is_active = True
-        user.deactivated_at = None
-        user.deactivated_reason = None
-        if profile is not None and profile.hire_date is None and lifecycle_start is not None:
-            profile.hire_date = lifecycle_start
-        _set_profile_employment_state(
-            profile,
-            employment_status=payload.employment_status or 'Active',
-            status_value='Active',
-            department_name=department_name if payload.department_id is not None else None,
-            position_title=user.position_title,
-        )
-    elif action in {'promote', 'demote'}:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail='Promotion and demotion require an effective-dated Workforce position change; this lifecycle endpoint cannot alter organization authority.',
-        )
-    elif action == 'transfer':
-        if payload.department_id is None and payload.position_title is None:
-            raise HTTPException(status_code=400, detail='Provide a department or title for transfer.')
-        _set_profile_employment_state(
-            profile,
-            department_name=department_name if payload.department_id is not None else None,
-            position_title=user.position_title if payload.position_title is not None else None,
-        )
-    elif action == 'resign':
-        user.is_active = False
-        user.deactivated_at = datetime.now(timezone.utc)
-        user.deactivated_reason = (payload.note or 'resigned').strip()
-        _set_profile_employment_state(
-            profile,
-            employment_status=payload.employment_status or 'Resigned',
-            status_value='Resigned',
-        )
-    elif action in {'reinstate', 'reemploy'}:
-        if lifecycle_start is None:
-            raise HTTPException(
-                status_code=400,
-                detail='Provide the reinstatement/re-employment start date. It becomes the locked Workforce contract start.',
-            )
-        user.is_active = True
-        user.deactivated_at = None
-        user.deactivated_reason = None
-        if profile is not None:
-            profile.hire_date = lifecycle_start
-        from ..workforce import services as workforce_services
-        try:
-            reemployment_contract = workforce_services.create_reemployment_contract(
-                db,
-                amo_id=user.amo_id,
-                user_id=str(user.id),
-                effective_from=lifecycle_start,
-                actor_user_id=str(current_user.id),
-                reason=(payload.note or action).strip(),
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        reemployment_contract_id = reemployment_contract.id if reemployment_contract else None
-        _set_profile_employment_state(
-            profile,
-            employment_status=payload.employment_status or 'Active',
-            status_value='Active',
-        )
-    elif action == 'schedule_leave':
-        _apply_leave_status(
-            db, amo_id=user.amo_id, user_id=user.id, status_value='ON_LEAVE', note=payload.note,
-            effective_from=payload.effective_from, effective_to=payload.effective_to, actor_user_id=current_user.id
-        )
-    elif action == 'return_from_leave':
-        _apply_leave_status(
-            db, amo_id=user.amo_id, user_id=user.id, status_value='ON_DUTY', note=payload.note,
-            effective_from=payload.effective_from, effective_to=payload.effective_to, actor_user_id=current_user.id
-        )
-    else:
-        raise HTTPException(status_code=400, detail='Unsupported employment action.')
-
-    services.sync_regulated_postholder_assignment(db, user)
-    db.add(user)
-    if profile is not None:
-        db.add(profile)
-    db.commit()
-
-    audit_services.log_event(
-        db,
-        amo_id=user.amo_id,
-        actor_user_id=str(current_user.id),
-        entity_type='accounts.user',
-        entity_id=str(user.id),
-        action=f'LIFECYCLE_{action.upper()}',
-        after={
-            'role': getattr(user.role, 'value', user.role),
-            'department_id': user.department_id,
-            'position_title': user.position_title,
-            'is_active': user.is_active,
-            'hire_date': profile.hire_date.isoformat() if profile and profile.hire_date else None,
-            'reemployment_contract_id': reemployment_contract_id,
-            'note': payload.note,
-        },
-        metadata={'module': 'accounts'},
-    )
-    db.commit()
-    return schemas.UserEmploymentActionResult(
-        user_id=str(user.id),
-        action=action,
-        effective_at=datetime.now(timezone.utc),
-        status='ok',
-        note=payload.note,
     )
 
 
@@ -4280,6 +4098,7 @@ def add_user_group_member(
             email=user.email, staff_code=user.staff_code, member_role=existing.member_role, added_at=existing.added_at
         )
     member = models.UserGroupMember(
+        amo_id=user.amo_id,
         group_id=group.id,
         user_id=user.id,
         added_by_user_id=current_user.id,

@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { authHeaders } from "../../services/auth";
 import { getApiBaseUrl } from "../../services/config";
+import { readLatestCachedPdfSource, savePdfSourceOffline, deleteCachedPdfSource } from "./pdfSourceCache";
+import type { PdfWorkingCopyIdentity } from "./pdfWorkingCopyStore";
 import "./publicationDocxLayout.css";
 
 const FRAME_DOCUMENT = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:;"><style>html,body{margin:0;min-height:100%;background:#e5e7eb}body{padding:12px;box-sizing:border-box;overflow:auto}#document{transform-origin:top left;contain:layout style}.docx-wrapper{padding:0!important;background:transparent!important}.docx-wrapper>section.docx{margin:0 auto 12px!important;box-shadow:0 2px 8px #0002}.docx-wrapper img,.docx-wrapper svg{max-width:none;image-rendering:auto}.docx-media-fallback{display:inline-flex;align-items:center;justify-content:center;min-width:120px;min-height:48px;padding:8px;border:1px dashed #b45309;background:#fffbeb;color:#92400e;font:600 12px/1.35 system-ui,sans-serif;text-align:center}</style></head><body><div id="styles"></div><div id="document"></div></body></html>`;
 
-export default function PublicationDocxLayoutViewer({ fileUrl, fileBlob, title, zoom, onTextFallback }: {
+export default function PublicationDocxLayoutViewer({ fileUrl, fileBlob, title, zoom, offlineIdentity, onTextFallback }: {
   fileUrl: string;
   fileBlob?: Blob;
+  offlineIdentity?: PdfWorkingCopyIdentity;
   title: string;
   zoom: string;
   onTextFallback: () => void;
@@ -17,6 +20,8 @@ export default function PublicationDocxLayoutViewer({ fileUrl, fileBlob, title, 
   const [status, setStatus] = useState("Opening document…");
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
+  const [offlineReady, setOfflineReady] = useState(false);
+  const savedSourceRef = useRef<{ sha: string; url: string } | null>(null);
   const [mediaWarning, setMediaWarning] = useState("");
 
   useEffect(() => {
@@ -36,12 +41,40 @@ export default function PublicationDocxLayoutViewer({ fileUrl, fileBlob, title, 
     void (async () => {
       try {
         const [response, { renderAsync }] = await Promise.all([
-          fileBlob ? Promise.resolve(new Response(fileBlob, { status: 200 })) :
-            fetch(`${getApiBaseUrl()}${fileUrl}`, { headers: authHeaders(), signal: controller.signal }),
+          (async () => {
+            if (fileBlob) return new Response(fileBlob);
+            const cached = offlineIdentity ? await readLatestCachedPdfSource(offlineIdentity) : null;
+            const useCached = () => {
+              if (!cached || cached.readerUrl !== fileUrl) return null;
+              if (current) { setOfflineReady(true); savedSourceRef.current = { sha: cached.sourceSha256, url: cached.readerUrl }; }
+              return new Response(cached.bytes);
+            };
+            if (navigator.onLine === false) {
+              const local = useCached();
+              if (local) return local;
+              throw new Error("Open this Word revision online once to make it available offline.");
+            }
+            try {
+              const response = await fetch(`${getApiBaseUrl()}${fileUrl}`, { headers: authHeaders(), signal: controller.signal });
+              if (response.status >= 500) { const local = useCached(); if (local) return local; }
+              return response;
+            } catch (error) {
+              if (controller.signal.aborted) throw error;
+              const local = useCached();
+              if (local) return local;
+              throw error;
+            }
+          })(),
           import("docx-preview"),
         ]);
         if (!response.ok) throw new Error(`The Word source could not be loaded (${response.status}).`);
         const bytes = await response.arrayBuffer();
+        const fingerprint = response.headers.get("X-Browser-Source-SHA256");
+        if (offlineIdentity && fingerprint && current) {
+          void savePdfSourceOffline(offlineIdentity, fingerprint, fileUrl, bytes.byteLength, undefined, bytes)
+            .then(() => { if (current) { setOfflineReady(true); savedSourceRef.current = { sha: fingerprint, url: fileUrl }; } })
+            .catch(() => { if (current) setOfflineReady(false); });
+        }
         if (!current) return;
         setStatus("Laying out Word pages on this device…");
         await renderAsync(bytes, body, sheet, {
@@ -98,7 +131,7 @@ export default function PublicationDocxLayoutViewer({ fileUrl, fileBlob, title, 
       }
     })();
     return () => { current = false; controller.abort(); host.replaceChildren(); styles.replaceChildren(); };
-  }, [fileUrl, fileBlob, frameReady]);
+  }, [fileUrl, fileBlob, frameReady, offlineIdentity]);
 
   useEffect(() => {
     if (!ready) return;
@@ -135,6 +168,10 @@ export default function PublicationDocxLayoutViewer({ fileUrl, fileBlob, title, 
   }, [ready, zoom]);
 
   return <section className="publication-docx" aria-label="Word document reader">
+    {offlineReady ? <details className="publication-docx__offline"><summary>Available offline</summary><p>Encrypted on this device for this account and revision.</p><button type="button" onClick={() => {
+      const saved = savedSourceRef.current;
+      if (offlineIdentity && saved) void deleteCachedPdfSource(offlineIdentity, saved.sha, saved.url).then(() => setOfflineReady(false));
+    }}>Remove offline copy</button></details> : null}
     {mediaWarning ? <div className="publication-docx__media-warning" role="status">{mediaWarning}</div> : null}
     {!ready && !error ? <p className="publication-docx__status" role="status">{status}</p> : null}
     {error ? <div className="publication-docx__error" role="alert"><p>{error}</p><button type="button" onClick={onTextFallback}>Open accessible text</button></div> : null}

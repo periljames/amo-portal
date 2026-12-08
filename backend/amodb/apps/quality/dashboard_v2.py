@@ -19,7 +19,6 @@ from .canonical_router import (
     _recover_qms_read_session,
     _table_columns,
     qms_dashboard_lite,
-    qms_inbox,
     router as canonical_router,
 )
 from .planner_calendar_router import _qms_planner_calendar
@@ -458,6 +457,31 @@ def _performance_kpis(
     ]
 
 
+def _personal_work(db: Session, ctx: TenantContext) -> list[dict[str, Any]]:
+    """Current owned work is separate from retained unread notifications."""
+    from sqlalchemy import and_, or_
+    from ..tasks.models import Task, TaskStatus
+    from ..workflow.models import ApprovalInstance
+    rows = db.query(Task).outerjoin(ApprovalInstance, and_(
+        Task.entity_type == "workflow.approval", ApprovalInstance.id == Task.entity_id,
+        ApprovalInstance.amo_id == Task.amo_id,
+    )).filter(
+        Task.amo_id == ctx.amo_id, Task.owner_user_id == ctx.user_id,
+        Task.status.in_([TaskStatus.OPEN, TaskStatus.IN_PROGRESS]),
+        or_(Task.entity_type.like("qms%"), Task.entity_type.like("quality%"),
+            and_(Task.entity_type == "workflow.approval", ApprovalInstance.entity_type == "AUDIT_PROGRAMME",
+                 ApprovalInstance.status == "OPEN")),
+    ).order_by(Task.due_at.asc().nullslast(), Task.updated_at.desc(), Task.id).limit(20).all()
+    prefix = f"/maintenance/{ctx.amo_code}/quality/"
+    result = []
+    for row in rows:
+        route = (row.metadata_json or {}).get("route")
+        result.append({"id": row.id, "title": row.title,
+            "route": route if isinstance(route, str) and route.startswith(prefix) else prefix + "inbox/assigned-to-me",
+            "severity": "ACTION_REQUIRED", "created_at": row.created_at})
+    return result
+
+
 @canonical_router.get("/dashboard-v2")
 def qms_operational_dashboard_v2(
     ctx: TenantContext = Depends(require_quality_permission("qms.dashboard.view")),
@@ -468,16 +492,33 @@ def qms_operational_dashboard_v2(
     today = date.today()
     set_postgres_tenant_context(db, amo_id=ctx.amo_id, user_id=ctx.user_id)
 
+    # Tenant-wide aggregates require an actual corporate decision mandate.
+    # Operational users receive their own durable work; their role label or
+    # administrator overlay cannot expose another base's performance counts.
+    from ..accounts import models as accounts
+    from ..accounts.decision_authority import resolve_authority
+    from sqlalchemy.orm import lazyload
+    user = db.query(accounts.User).options(lazyload("*")).filter(accounts.User.id == ctx.user_id,
+        accounts.User.amo_id == ctx.amo_id, accounts.User.is_active.is_(True)).first()
+    if user:
+        user._admin_profile_elevated = ctx.admin_view
+    corporate = bool(user and not ctx.is_superuser and any(resolve_authority(db, user=user,
+        capability=capability, context={"entity_type": "AUDIT_PROGRAMME"})["allowed"]
+        for capability in ("qms.audit.programme.quality_review", "qms.reports.attest_authority")))
+    if not corporate:
+        generated = datetime.now(timezone.utc).isoformat()
+        return {"contract": DASHBOARD_V2_CONTRACT, "tenant": {"amo_code": ctx.amo_code, "amo_id": ctx.amo_id},
+            "as_of": generated, "action_queue": [],
+            "my_work": _personal_work(db, ctx),
+            "upcoming_obligations": [], "performance_kpis": [], "counters": {},
+            "source_health": {"status": "healthy", "error_count": 0, "errors_by_source": {}, "errors": []},
+            "data_freshness": {"generated_at": generated, "counter_source": "PERSONAL_ASSIGNMENTS"},
+            "period_comparisons": {"status": "not_available", "note": "Corporate indicators require an effective corporate mandate."},
+            "trace_id": trace_id, "elapsed_ms": round((time.perf_counter() - started) * 1000, 2)}
+
     base = qms_dashboard_lite(ctx=ctx, db=db)
     counters = {key: int(value or 0) for key, value in dict(base.get("counters") or {}).items()}
     source_errors = list(base.get("source_errors") or [])
-
-    inbox_data: dict[str, Any] = {"items": []}
-    try:
-        inbox_data = qms_inbox(status_filter="unread", ctx=ctx, db=db)
-    except Exception as exc:
-        source_errors.append({"label": "my_work", "message": str(exc), "type": exc.__class__.__name__})
-        _recover_qms_read_session(db, amo_id=ctx.amo_id, user_id=ctx.user_id, timeout_ms=1800)
 
     calendar_data: dict[str, Any] = {"items": []}
     try:
@@ -519,16 +560,7 @@ def qms_operational_dashboard_v2(
         source_errors=source_errors,
     )
 
-    my_work = [
-        {
-            "id": str(item.get("id") or ""),
-            "title": str(item.get("message") or "Quality work item"),
-            "severity": item.get("severity"),
-            "created_at": item.get("created_at"),
-            "route": f"/maintenance/{ctx.amo_code}/quality/inbox/assigned-to-me",
-        }
-        for item in list(inbox_data.get("items") or [])[:10]
-    ]
+    my_work = _personal_work(db, ctx)
     upcoming = sorted(
         list(calendar_data.get("items") or []),
         key=lambda item: (str(item.get("date") or "9999-12-31"), str(item.get("title") or "")),

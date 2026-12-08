@@ -201,6 +201,12 @@ export class RealtimeMqttClient {
 
     try {
       const tokenData = await fetchRealtimeToken();
+      if (tokenData.mqtt_enabled === false) {
+        // The authenticated SSE transport remains active without an optional broker.
+        this.stopped = true;
+        this.handlers.onUnavailable?.("MQTT is not configured; using the portal event stream");
+        return;
+      }
       this.amoId = tokenData.amo_id || this.amoId;
       this.sessionToken = tokenData.token;
       this.handlers.onState("reconnecting");

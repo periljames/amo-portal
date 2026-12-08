@@ -284,3 +284,33 @@ def group_minutes_by_local_day(
             cursor = boundary
         totals[end.date()] += max(minutes - allocated, 0)
     return dict(sorted(totals.items(), key=lambda item: item[0]))
+
+
+def daily_paid_minutes(events, *, timezone_name):
+    """Pair complete sessions before splitting at local midnight, including breaks."""
+    zone=get_zone(timezone_name);totals=defaultdict(int)
+    active=False;cursor=None;segments=[]
+    def add(start,end):
+        local=ensure_aware(start).astimezone(zone);finish=ensure_aware(end).astimezone(zone)
+        while local<finish:
+            boundary=datetime.combine(local.date()+timedelta(days=1),time.min,tzinfo=zone)
+            right=min(finish,boundary)
+            totals[local.date()]+=duration_minutes(local,right)
+            local=right
+    for event in sorted(events,key=lambda r:(ensure_aware(r.occurred_at),r.id)):
+        at=ensure_aware(event.occurred_at);kind=event.event_type
+        if kind==models.AttendanceEventType.CLOCK_IN:
+            if not active:active=True;cursor=at;segments=[]
+        elif kind==models.AttendanceEventType.BREAK_START and active and cursor is not None:
+            if at>cursor:segments.append((cursor,at))
+            cursor=None
+        elif kind==models.AttendanceEventType.BREAK_END and active and cursor is None:
+            cursor=at
+        elif kind==models.AttendanceEventType.CLOCK_OUT and active:
+            if cursor is not None and at>cursor:segments.append((cursor,at))
+            for start,end in segments:add(start,end)
+            active=False;cursor=None;segments=[]
+        elif kind==models.AttendanceEventType.MANUAL_ADJUSTMENT:
+            try:totals[at.astimezone(zone).date()]+=int((event.metadata_json or {}).get("minutes",0))
+            except (TypeError,ValueError):pass
+    return {day:max(minutes,0) for day,minutes in totals.items()}

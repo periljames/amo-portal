@@ -35,7 +35,9 @@ export type PortalNavigationContext = {
   user: PortalUser | null;
   contextDepartment?: string | null;
   activeDepartment?: string | null;
+  pathname?: string;
   adminModeActive?: boolean;
+  workforceCanView?: boolean;
 };
 
 type FeatureRoute = { id: string; label: string; suffix: string; feature: ModuleFeature };
@@ -320,9 +322,23 @@ function departmentBranch(
   return null;
 }
 
-function supportingBranches(amoCode: string, user: PortalUser | null, contextDepartment?: string | null): PortalNavItem[] {
+function supportingBranches(amoCode: string, user: PortalUser | null, contextDepartment?: string | null, workforceCanView = false): PortalNavItem[] {
   const base = tenantBase(amoCode);
-  const result: PortalNavItem[] = [];
+  const result: PortalNavItem[] = [{ id: "people", label: "People & Organisation", icon: "users", path: `${base}/people`, children: [
+    { id: "people-directory", label: "People & contracts", path: `${base}/people`, exact: true },
+    { id: "people-organisation", label: "Organisation & appointments", path: `${base}/people/organisation` },
+    { id: "people-employment", label: "Employment changes", path: `${base}/people/employment` },
+    { id: "people-operations", label: "Leave & time", path: `${base}/people/operations` },
+    { id: "people-batch", label: "Batch setup", path: `${base}/people/batch` },
+    { id: "people-authority", label: "Authority & approvals", path: `${base}/people/authority` },
+  ] }];
+  if (!workforceCanView) result.splice(0, 1);
+  result.push({ id: "my-work", label: "My Work", icon: "work", path: `${base}/my-work`, children: [
+    { id: "my-work-tasks", label: "My assignments", path: `${base}/my-work`, exact: true },
+    { id: "my-work-leave", label: "Request leave & balances", path: `${base}/my-work/leave` },
+    { id: "my-work-team", label: "Work I supervise", path: `${base}/my-work/team` },
+    { id: "my-work-duty", label: "My duty & time", path: `${base}/my-work/duty` },
+  ] });
   const records = featureSections(`${base}/production/records`, RECORDS, user, contextDepartment);
   if (records.length) result.push({ id: "technical-records", label: "Technical Records", icon: "records", path: `${base}/production/records`, children: records });
   const rostering = featureSections(`${base}/rostering`, ROSTERING.filter((section) => section.id !== "rostering-personal"), user, contextDepartment);
@@ -361,7 +377,7 @@ function adminGroups(amoCode: string): PortalNavGroup[] {
       item("admin-assets", "AMO Assets & Setup", "amo-assets", "documents"),
     ] },
     { id: "admin-access", label: "People & Access", items: [
-      item("admin-users", "User Management", "users", "users"),
+      item("admin-users", "Accounts & access", "users", "users"),
       { id: "administrator-governance", label: "Administrator Governance", icon: "users", path: `${tenantBase(amoCode)}/access-governance` },
     ] },
     { id: "admin-configuration", label: "Portal Configuration", items: [
@@ -398,7 +414,7 @@ export function buildPortalNavigation(context: PortalNavigationContext): PortalN
   const scope: Array<Exclude<DepartmentId, "admin">> = [...allowed].sort((left, right) => Number(right === assigned) - Number(left === assigned));
   const base = tenantBase(amoCode);
   const moduleVisible = (module: string): boolean => (
-    isTenantAdmin(effectiveUser) || effectiveUser?.module_access === undefined
+    administrationActive || effectiveUser?.module_access === undefined
     || Boolean(effectiveUser.module_access[module])
   );
   const canGovernAdministratorAccess = Boolean(user.amo_id && !user.is_superuser);
@@ -418,12 +434,36 @@ export function buildPortalNavigation(context: PortalNavigationContext): PortalN
     ],
   }];
   const departments = scope
+    .filter(department => department === "quality" && isTenantAdmin(effectiveUser)
+      || moduleVisible(department === "document-control" ? "documents" : department))
     .map((department) => departmentBranch(amoCode, department, effectiveUser, contextDepartment))
     .filter((navItem): navItem is PortalNavItem => Boolean(navItem));
   if (administrationActive) groups.push(...adminGroups(amoCode));
   if (departments.length) groups.push({ id: "departments", label: "Department Workspaces", items: departments });
-  const shared = supportingBranches(amoCode, effectiveUser, contextDepartment);
+  const shared = supportingBranches(amoCode, effectiveUser, contextDepartment, context.workforceCanView).filter(item => item.id === "people" || item.id === "my-work" || moduleVisible(
+    item.id === "technical-records" ? "technical_records" : (item.id === "duty-rostering" || item.id === "people") ? "rostering" : "training",
+  ));
   if (shared.length) groups.push({ id: "shared-workspaces", label: "Records & People", items: shared });
+  // The app switcher uses the complete catalogue. Inside an app, expose only
+  // that app's sections, choosing the most specific scope (records before production).
+  if (context.pathname) {
+    const pathname = context.pathname.replace(/\/$/, "")
+      .replace(/\/(publications|manuals)(?:\/.*)?$/, "/document-control")
+      .replace(/\/ehm(?:\/.*)?$/, "/reliability");
+    if (pathname === `${base}/admin` || pathname.startsWith(`${base}/admin/`)) {
+      return administrationActive ? adminGroups(amoCode) : [];
+    }
+    const branch = [...departments, ...shared]
+      .map(item => ({ item, scope: item.id === "training-competence" ? `${base}/training/competence` : item.path }))
+      .filter(({ scope }) => pathname === scope || pathname.startsWith(`${scope}/`))
+      .sort((a, b) => b.scope.length - a.scope.length)[0]?.item;
+    if (branch) return [{ id: `${branch.id}-app`, label: branch.label, items: [
+      ...((branch.children || []).some(item => item.path === branch.path) ? [] : [{ id: "home", label: "Overview", path: branch.path, icon: branch.icon, exact: true }]),
+      ...(branch.children || []),
+    ] }];
+    const personal = groups[0].items.find(item => item.id !== "home" && (pathname === item.path || pathname.startsWith(`${item.path}/`)));
+    if (personal) return [{ id: `${personal.id}-app`, label: personal.label, items: [personal] }];
+  }
   return groups;
 }
 

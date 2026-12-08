@@ -16,11 +16,9 @@ import DocumentControlShell, {
 /**
  * Resolve the correct role surface for one controlled document.
  *
- * Every authorised reader remains inside the unified Document Control record so
- * governance context is visible without granting mutation authority. Effective
- * reviewers receive only their assigned workflow decisions from the document
- * detail projection, while controller-only responsibility administration stays
- * behind the control capability check below.
+ * The document projection supplies the role-specific surface: issued content
+ * for readers, assigned decisions for reviewers and operational tools for
+ * controllers. Responsibility administration remains controller-only.
  */
 export default function DocumentControlRecordEntryPage() {
   const { tenant, docId } = useDocumentControlRoute();

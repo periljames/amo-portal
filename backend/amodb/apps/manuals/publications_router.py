@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from io import BytesIO
 from pathlib import Path
 import re
+import hashlib
+import os
+import tempfile
 import textwrap
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from amodb.database import get_db
@@ -234,7 +236,7 @@ class _PublicationPdfFlow:
                     align=1,
                     overlay=True,
                 )
-        payload = self.document.tobytes(garbage=4, deflate=True)
+        payload = self.document.tobytes(garbage=1, deflate=True)
         self.document.close()
         return payload
 
@@ -281,6 +283,15 @@ def _render_revision_pdf(db: Session, manual: models.Manual, revision: models.Ma
 
 
 def _watermark_uncontrolled_source(source_path: Path) -> bytes:
+    # This derivative is immutable for the exact uploaded source. Authorization
+    # and current publication state are checked by the route before using it.
+    fingerprint = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    cached_path = source_path.with_name(f"{source_path.stem}.uncontrolled-{fingerprint[:24]}-v1.pdf")
+    try:
+        if cached_path.is_file():
+            return cached_path.read_bytes()
+    except OSError:
+        pass
     fitz = _fitz_module()
     try:
         document = fitz.open(str(source_path))
@@ -312,8 +323,21 @@ def _watermark_uncontrolled_source(source_path: Path) -> bytes:
                 align=1,
                 overlay=True,
             )
-        payload = document.tobytes(garbage=4, deflate=True)
+        payload = document.tobytes(garbage=1, deflate=True)
         document.close()
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=source_path.parent, prefix=".uncontrolled-", suffix=".tmp", delete=False) as output:
+                temporary = output.name
+                output.write(payload)
+            os.replace(temporary, cached_path)
+        except OSError:
+            # A read-only source volume still supports an uncached download.
+            if temporary:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
         return payload
     except HTTPException:
         raise
@@ -478,8 +502,11 @@ def rendered_publication_pdf(
     else:
         payload = _render_revision_pdf(db, manual, revision)
 
-    return StreamingResponse(
-        BytesIO(payload),
+    # The watermark renderer already produced a complete byte buffer. Iterating
+    # BytesIO in StreamingResponse sends one thread-pool-backed chunk per binary
+    # newline, stalling large PDFs long after the 200 headers arrive.
+    return Response(
+        content=payload,
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',

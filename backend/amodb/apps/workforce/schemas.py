@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any, Generic, Literal, Optional, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator, AwareDatetime
 
 from . import models
 
@@ -282,7 +282,24 @@ class PatternPreviewResponse(WorkforceSchema):
     items: list[PatternPreviewRow]
 
 
+class LeaveEntitlementPolicy(WorkforceSchema):
+    shift_leave_basis: Literal["CONTRACTED_HOURS", "ROSTERED_DUTY"] = "CONTRACTED_HOURS"
+    annual_days: float = Field(default=0, ge=0, le=366)
+    default_day_minutes: int = Field(default=480, ge=1, le=1440)
+    carry_forward_allowed: bool = False
+    carry_forward_limit_days: Optional[float] = Field(default=None, ge=0, le=366)
+
+
+class InitializeLeaveBalances(WorkforceSchema):
+    leave_year: int = Field(ge=2000, le=2200)
+    leave_type_id: Optional[str] = None
+    user_id: Optional[str] = None
+    carry_forward: bool = False
+    preview: bool = True
+
+
 class LeaveTypeCreate(WorkforceSchema):
+    entitlement_policy_json: LeaveEntitlementPolicy = Field(default_factory=LeaveEntitlementPolicy)
     eligible_gender: Literal["ALL", "FEMALE", "MALE"] = "ALL"
     code: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=255)
@@ -299,6 +316,7 @@ class LeaveTypeCreate(WorkforceSchema):
 
 
 class LeaveTypeUpdate(WorkforceSchema):
+    entitlement_policy_json: Optional[LeaveEntitlementPolicy] = None
     eligible_gender: Optional[Literal["ALL", "FEMALE", "MALE"]] = None
     name: Optional[str] = Field(default=None, min_length=1, max_length=255)
     availability_type: Optional[models.AvailabilityType] = None
@@ -311,6 +329,13 @@ class LeaveTypeUpdate(WorkforceSchema):
     allow_negative_balance: Optional[bool] = None
     is_active: Optional[bool] = None
     display_order: Optional[int] = None
+
+    @model_validator(mode="after")
+    def reject_null_fields(self):
+        for field in self.model_fields_set - {"description"}:
+            if getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        return self
 
 
 class LeaveTypeRead(LeaveTypeCreate):
@@ -329,8 +354,26 @@ class LeaveBalanceUpdate(WorkforceSchema):
     carried_minutes: Optional[int] = None
     adjustment_minutes: Optional[int] = None
 
+    @model_validator(mode="after")
+    def reject_null_amounts(self):
+        for field in self.model_fields_set:
+            if getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        return self
+
+
+class LeaveBalanceCreate(LeaveBalanceUpdate):
+    user_id: str
+    leave_type_id: str
+    leave_year: int = Field(ge=2000, le=2200)
+    allocated_minutes: int = Field(ge=0)
+    carried_minutes: int = 0
+    adjustment_minutes: int = 0
+
 
 class LeaveBalanceRead(WorkforceSchema):
+    day_minutes: int = 480
+    policy_snapshot_json: dict[str, Any] = Field(default_factory=dict)
     id: str
     amo_id: str
     user_id: str
@@ -352,8 +395,8 @@ class LeaveBalanceRead(WorkforceSchema):
 class LeaveRequestCreate(WorkforceSchema):
     user_id: Optional[str] = None
     leave_type_id: str
-    starts_at: datetime
-    ends_at: datetime
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime
     requested_minutes: Optional[int] = Field(default=None, gt=0)
     reason: Optional[str] = None
     attachment_reference: Optional[str] = Field(default=None, max_length=255)
@@ -368,8 +411,8 @@ class LeaveRequestCreate(WorkforceSchema):
 
 class LeaveRequestUpdate(WorkforceSchema):
     leave_type_id: Optional[str] = None
-    starts_at: Optional[datetime] = None
-    ends_at: Optional[datetime] = None
+    starts_at: Optional[AwareDatetime] = None
+    ends_at: Optional[AwareDatetime] = None
     requested_minutes: Optional[int] = Field(default=None, gt=0)
     reason: Optional[str] = None
     attachment_reference: Optional[str] = Field(default=None, max_length=255)
@@ -391,6 +434,9 @@ class LeaveApprovalRead(WorkforceSchema):
 
 
 class LeaveRequestRead(WorkforceSchema):
+    day_minutes: int = 480
+    requested_days: float = 0
+    next_approval_stage: Optional[str] = None
     can_approve: bool = False
     id: str
     amo_id: str
@@ -575,6 +621,7 @@ class TimesheetLineRead(WorkforceSchema):
 
 
 class TimesheetRead(WorkforceSchema):
+    decision_stage: Optional[Literal["SUPERVISOR", "HR"]] = None
     id: str
     amo_id: str
     user_id: str
@@ -607,8 +654,8 @@ class TimesheetApprovalRequest(WorkforceSchema):
 class OvertimeRequestCreate(WorkforceSchema):
     user_id: Optional[str] = None
     roster_assignment_id: Optional[str] = None
-    starts_at: datetime
-    ends_at: datetime
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime
     requested_minutes: Optional[int] = Field(default=None, gt=0)
     reason: str = Field(min_length=1)
 

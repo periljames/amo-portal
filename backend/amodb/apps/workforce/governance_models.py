@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -24,6 +25,19 @@ from ...user_id import generate_user_id
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+class WorkforceTopologyHistory(Base):
+    """Append-only topology evidence; current units/positions remain canonical."""
+    __tablename__ = "workforce_topology_history"
+    __table_args__ = (Index("ix_workforce_topology_asof", "amo_id", "entity_type", "entity_id", "effective_at"),)
+    id = Column(String(36), primary_key=True, default=generate_user_id)
+    amo_id = Column(String(36), ForeignKey("amos.id", ondelete="RESTRICT"), nullable=False)
+    entity_type = Column(String(16), nullable=False)
+    entity_id = Column(String(36), nullable=False)
+    effective_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    record = Column(JSON, nullable=False)
+    actor_user_id = Column(String(64), nullable=True)
 
 
 class WorkforceOrgUnit(Base):

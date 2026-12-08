@@ -2,6 +2,9 @@ import { authHeaders } from "./auth";
 import { portalFetch } from "./offlineHttp";
 
 export type DocumentControlCapabilities = {
+  persona?: string;
+  configure?: boolean;
+  admin_all?: boolean;
   read: boolean;
   control: boolean;
   approve: boolean;
@@ -343,7 +346,7 @@ export type DocumentDetailResponse = {
     at?: string | null;
     diff?: Record<string, unknown>;
   }>;
-  capabilities: { control: boolean };
+  capabilities: Pick<DocumentControlCapabilities, "control"> & Partial<DocumentControlCapabilities>;
 };
 
 export type ReadTargetResponse = {
@@ -372,11 +375,14 @@ function buildQuery(values: Record<string, QueryValue>): string {
 
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(authHeaders());
+  const liveControl = /\/workflows(?:\/|\?|$)|\/documents\/[^/?]+(?:\?|$)/.test(path);
   if (init.body !== undefined && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
   const response = await portalFetch(path, {
     ...init,
     headers,
     credentials: "same-origin",
+    ...(liveControl ? { cache: "no-store" as const } : {}),
+    offline: { queueMutation: false, ...(liveControl ? { cache: false, allowStaleFallback: false } : {}) },
   });
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
@@ -397,8 +403,12 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export function getDocumentControlDashboard(tenantSlug: string): Promise<DocumentControlDashboard> {
-  return apiRequest(workspacePath(tenantSlug, "/dashboard"));
+export async function getDocumentControlDashboard(tenantSlug: string): Promise<DocumentControlDashboard> {
+  const dashboard = await apiRequest<DocumentControlDashboard>(workspacePath(tenantSlug, "/dashboard"));
+  if (!dashboard || !dashboard.capabilities || !dashboard.metrics || !Array.isArray(dashboard.recent_activity)) {
+    throw new Error("Document Control returned an incomplete dashboard. Please retry.");
+  }
+  return dashboard;
 }
 
 export function listDocumentControlDocuments(

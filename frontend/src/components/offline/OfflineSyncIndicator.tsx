@@ -90,6 +90,11 @@ export function OfflineSyncIndicator() {
   const [progress, setProgress] = useState<OfflineReplayProgress>(EMPTY_PROGRESS);
   const [manualSync, setManualSync] = useState(false);
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const openPanel = () => setOpen(true);
+    window.addEventListener("portal:open-offline-panel", openPanel);
+    return () => window.removeEventListener("portal:open-offline-panel", openPanel);
+  }, []);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const online = connectivity.state === "ONLINE";
@@ -259,7 +264,7 @@ export function OfflineSyncIndicator() {
     return "online";
   }, [connectivity.state, manualSync, online, progress.phase, summary, evidenceTotals.pending, evidenceTotals.conflicts]);
 
-  if (state === "online") return null;
+  if (state === "online" && !open) return null;
 
   const pending = summary.total + evidenceTotals.pending;
   const issueCount = summary.conflict + summary.failed + evidenceTotals.conflicts;

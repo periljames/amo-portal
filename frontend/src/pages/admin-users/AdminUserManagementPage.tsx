@@ -33,7 +33,6 @@ import { readCachedAdminProfileState } from "../../services/adminProfileMode";
 import { getTenantAccessFramework } from "../../services/accessProfiles";
 import {
   LS_ACTIVE_AMO_ID,
-  applyAdminUserEmploymentAction,
   bulkAdminUserAction,
   createAdminGroup,
   deleteAdminGroup,
@@ -50,7 +49,6 @@ import {
   type AdminUserDirectoryItem,
   type AdminUserGroupRead,
   type BulkUserActionPayload,
-  type UserEmploymentActionPayload,
 } from "../../services/adminUsers";
 import {
   getAdminUserDirectoryPage,
@@ -61,7 +59,7 @@ import {
 import "../../styles/admin-user-management-v2.css";
 
 type UrlParams = { amoCode?: string };
-type WorkspaceTab = "directory" | "roles" | "groups" | "permissions" | "lifecycle";
+type WorkspaceTab = "directory" | "roles" | "groups";
 type BatchAction = BulkUserActionPayload["action"] | "export_csv" | "";
 
 const AccessRolesPanel = React.lazy(() => import("./AccessRolesPanel"));
@@ -161,8 +159,9 @@ export default function AdminUserManagementPage() {
   const basePath = `/maintenance/${amoCode ?? ctx.amoCode ?? "UNKNOWN"}/admin/users`;
 
   const requestedTab = searchParams.get("tab");
+  const attentionFilter = searchParams.get("filter");
   const [tab, setTab] = useState<WorkspaceTab>(() =>
-    (["directory", "roles", "groups", "permissions", "lifecycle"] as WorkspaceTab[]).includes(requestedTab as WorkspaceTab)
+    (["directory", "roles", "groups"] as WorkspaceTab[]).includes(requestedTab as WorkspaceTab)
       ? requestedTab as WorkspaceTab
       : "directory",
   );
@@ -171,8 +170,8 @@ export default function AdminUserManagementPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [accessProfileFilter, setAccessProfileFilter] = useState("all");
-  const [accountFilter, setAccountFilter] = useState<AdminUserAccountFilter>("all");
-  const [departmentFilter, setDepartmentFilter] = useState<"all" | "unassigned" | string>("all");
+  const [accountFilter, setAccountFilter] = useState<AdminUserAccountFilter>(() => attentionFilter === "inactive" ? "inactive" : "all");
+  const [departmentFilter, setDepartmentFilter] = useState<"all" | "unassigned" | string>(() => attentionFilter === "missing_department" ? "unassigned" : "all");
   const [sortBy, setSortBy] = useState<AdminUserSortField>("name");
   const [sortDirection, setSortDirection] = useState<AdminUserSortDirection>("asc");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -184,15 +183,6 @@ export default function AdminUserManagementPage() {
   const [newGroupName, setNewGroupName] = useState("");
   const [newGroupCode, setNewGroupCode] = useState("");
   const [newGroupDescription, setNewGroupDescription] = useState("");
-  const [lifecycleSearch, setLifecycleSearch] = useState("");
-  const debouncedLifecycleSearch = useDebouncedValue(lifecycleSearch.trim(), 350);
-  const [lifecycleUserId, setLifecycleUserId] = useState("");
-  const [lifecycleAction, setLifecycleAction] = useState<UserEmploymentActionPayload["action"]>("transfer");
-  const [lifecycleDepartmentId, setLifecycleDepartmentId] = useState("");
-  const [lifecycleTitle, setLifecycleTitle] = useState("");
-  const [lifecycleNote, setLifecycleNote] = useState("");
-  const [lifecycleFrom, setLifecycleFrom] = useState("");
-  const [lifecycleTo, setLifecycleTo] = useState("");
 
   useEffect(() => {
     return onSessionEvent((detail) => {
@@ -211,11 +201,16 @@ export default function AdminUserManagementPage() {
   }, [search, accessProfileFilter, accountFilter, departmentFilter, pageSize, sortBy, sortDirection]);
 
   useEffect(() => {
-    const nextTab = (["directory", "roles", "groups", "permissions", "lifecycle"] as WorkspaceTab[]).includes(requestedTab as WorkspaceTab)
+    const nextTab = (["directory", "roles", "groups"] as WorkspaceTab[]).includes(requestedTab as WorkspaceTab)
       ? requestedTab as WorkspaceTab
       : "directory";
     setTab(nextTab);
   }, [requestedTab]);
+
+  useEffect(() => {
+    setDepartmentFilter(attentionFilter === "missing_department" ? "unassigned" : "all");
+    setAccountFilter(attentionFilter === "inactive" ? "inactive" : "all");
+  }, [attentionFilter]);
 
   useEffect(() => {
     if (canAccessAdmin) return;
@@ -274,18 +269,6 @@ export default function AdminUserManagementPage() {
     enabled: canAccessAdmin && Boolean(effectiveAmoId),
     staleTime: 30_000,
   });
-  const lifecycleUsersQuery = useQuery({
-    queryKey: ["admin-user-lifecycle-search", effectiveAmoId, debouncedLifecycleSearch],
-    queryFn: () =>
-      listAdminUserSummaries({
-        amo_id: effectiveAmoId || undefined,
-        search: debouncedLifecycleSearch || undefined,
-        limit: 50,
-      }),
-    enabled: canAccessAdmin && Boolean(effectiveAmoId) && tab === "lifecycle",
-    staleTime: 15_000,
-  });
-
   const data = directoryQuery.data;
   const items = data?.items ?? [];
   const metrics = data?.metrics;
@@ -372,23 +355,6 @@ export default function AdminUserManagementPage() {
     onSuccess: refreshSupportingData,
     onError: (error: Error) => setFeedback(error.message),
   });
-  const lifecycleMutation = useMutation({
-    mutationFn: () =>
-      applyAdminUserEmploymentAction(lifecycleUserId, {
-        action: lifecycleAction,
-        department_id: lifecycleDepartmentId || undefined,
-        position_title: lifecycleTitle.trim() || undefined,
-        note: lifecycleNote.trim() || undefined,
-        effective_from: lifecycleFrom || undefined,
-        effective_to: lifecycleTo || undefined,
-      }),
-    onSuccess: async (result) => {
-      setFeedback(`Lifecycle action “${result.action}” completed.`);
-      await refreshDirectory();
-    },
-    onError: (error: Error) => setFeedback(error.message),
-  });
-
   if (!currentUser || !canAccessAdmin) {
     return (
       <DepartmentLayout amoCode={amoCode ?? ctx.amoCode ?? "UNKNOWN"} activeDepartment="admin-users">
@@ -419,9 +385,9 @@ export default function AdminUserManagementPage() {
           <div>
             <div className="aum2-title-row">
               <UsersRound size={20} aria-hidden="true" />
-              <h1>User management</h1>
+              <h1>Accounts &amp; access</h1>
             </div>
-            <p>Accounts, access profiles, approved positions, module boundaries, personal authorizations and employment lifecycle.</p>
+            <p>Portal accounts, sign-in access, access profiles and groups.</p>
           </div>
           <div className="aum2-header-actions">
             <button type="button" className="aum2-compact-action" onClick={() => navigate(`/maintenance/${encodeURIComponent(amoCode || ctx.amoSlug || ctx.amoCode || "UNKNOWN")}/access-governance`)}>
@@ -446,10 +412,8 @@ export default function AdminUserManagementPage() {
         <nav className="aum2-tabs" aria-label="User management sections">
           {([
             ["directory", "Directory", UsersRound],
-            ["roles", "Structure & access", ShieldCheck],
+            ["roles", "Access profiles", ShieldCheck],
             ["groups", "Groups", UserRoundCog],
-            ["permissions", "Certifying authorizations", KeyRound],
-            ["lifecycle", "Lifecycle", UserCheck],
           ] as const).map(([key, label, Icon]) => (
             <button key={key} type="button" className={tab === key ? "is-active" : ""} onClick={() => {
               setTab(key);
@@ -641,11 +605,9 @@ export default function AdminUserManagementPage() {
           </section>
         ) : null}
 
+
         {tab === "roles" ? (
-          <><section className="aum2-panel">
-            <div className="aum2-section-heading"><div><h2>Organisation appointments</h2><p>Maintain actual positions, reporting lines and effective-dated appointments in Workforce. The access profiles below define portal permissions.</p></div></div>
-            <Link className="aum2-primary-action" to={`/maintenance/${amoCode}/rostering/settings?section=workforce&workforce_view=governance`}>Open Workforce structure and appointments</Link>
-          </section><React.Suspense fallback={<section className="aum2-panel"><InlineLoading label={"Loading roles and structure…"}/></section>}>
+          <><React.Suspense fallback={<section className="aum2-panel"><InlineLoading label={"Loading roles and structure…"}/></section>}>
             <AccessRolesPanel amoId={effectiveAmoId} />
           </React.Suspense></>
         ) : null}
@@ -673,34 +635,6 @@ export default function AdminUserManagementPage() {
           </section>
         ) : null}
 
-        {tab === "permissions" ? (
-          <section className="aum2-panel">
-            <div className="aum2-section-heading"><div><h2>Certifying authorizations are not portal roles</h2><p>User Management shows accounts, organization positions and portal access. Personal maintenance privileges are issued only through the governed readiness and approval workflow.</p></div><KeyRound size={18} /></div>
-            <div className="aum2-form-grid">
-              <p className="is-wide">Use Training &amp; Competence to prepare the case, verify licence, training, experience and assessment evidence, record the required recommendation or committee decision, and issue, restrict, suspend or withdraw the retained authorization record.</p>
-              <button type="button" className="aum2-primary-action" onClick={() => navigate(`/maintenance/${amoCode ?? ctx.amoCode ?? "UNKNOWN"}/training/competence/authorizations`)}>Open governed authorizations</button>
-            </div>
-          </section>
-        ) : null}
-
-        {tab === "lifecycle" ? (
-          <section className="aum2-panel">
-            <div className="aum2-section-heading"><div><h2>Employment lifecycle</h2><p>Employment events update status, department and descriptive title. Governed position changes are made in Workforce; portal permissions are configured in Structure &amp; access.</p></div><UserRoundCog size={18} /></div>
-            <Link className="aum2-primary-action" to={`/maintenance/${amoCode}/rostering/settings?section=workforce&workforce_view=governance`}>Open Workforce appointments</Link>
-            {lifecycleUsersQuery.isError ? <p role="alert">Unable to load personnel. <button type="button" onClick={() => void lifecycleUsersQuery.refetch()}>Retry personnel</button></p> : null}
-            <div className="aum2-form-grid is-lifecycle">
-              <label className="is-wide"><span>Find user</span><input value={lifecycleSearch} onChange={(event) => setLifecycleSearch(event.target.value)} placeholder="Search name, email or staff code" /></label>
-              <label className="is-wide"><span>User</span><select value={lifecycleUserId} onChange={(event) => setLifecycleUserId(event.target.value)}><option value="">Choose user</option>{(lifecycleUsersQuery.data ?? []).map((user) => <option key={user.id} value={user.id}>{user.full_name} · {user.staff_code}</option>)}</select></label>
-              <label><span>Action</span><select value={lifecycleAction} onChange={(event) => setLifecycleAction(event.target.value as UserEmploymentActionPayload["action"])}><option value="new_hire">New hire</option><option value="transfer">Transfer descriptive department</option><option value="schedule_leave">Schedule leave</option><option value="return_from_leave">Return from leave</option><option value="resign">Resign</option><option value="reinstate">Reinstate</option><option value="reemploy">Re-employ</option></select><small>Promotion and demotion are effective-dated Workforce position changes.</small></label>
-              <label><span>Department</span><select value={lifecycleDepartmentId} onChange={(event) => setLifecycleDepartmentId(event.target.value)}><option value="">No department change</option>{departments.map((department: AdminDepartmentRead) => <option key={department.id} value={department.id}>{department.name}</option>)}</select></label>
-              <label><span>Position title</span><input value={lifecycleTitle} onChange={(event) => setLifecycleTitle(event.target.value)} /></label>
-              <label><span>{lifecycleAction === "reinstate" || lifecycleAction === "reemploy" ? "New workforce start" : "Effective from"}</span><input type="datetime-local" required={lifecycleAction === "reinstate" || lifecycleAction === "reemploy"} value={lifecycleFrom} onChange={(event) => setLifecycleFrom(event.target.value)} />{lifecycleAction === "reinstate" || lifecycleAction === "reemploy" ? <small>This starts a new contract period and becomes the locked workforce date.</small> : null}</label>
-              <label><span>Effective to</span><input type="datetime-local" value={lifecycleTo} onChange={(event) => setLifecycleTo(event.target.value)} /></label>
-              <label className="is-wide"><span>Audit note</span><textarea rows={3} value={lifecycleNote} onChange={(event) => setLifecycleNote(event.target.value)} /></label>
-              <button type="button" className="aum2-primary-action" disabled={!lifecycleUserId || lifecycleMutation.isPending || ((lifecycleAction === "reinstate" || lifecycleAction === "reemploy") && !lifecycleFrom)} onClick={() => lifecycleMutation.mutate()}><UserCheck size={16} />Apply lifecycle action</button>
-            </div>
-          </section>
-        ) : null}
       </main>
     </DepartmentLayout>
   );

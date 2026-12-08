@@ -3,14 +3,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Bell,
-  Bot,
   CheckCircle2,
   Clock3,
   ExternalLink,
   MessageCircle,
   Search,
   Settings,
-  Sparkles,
   X,
 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,7 +16,6 @@ import { useNavigate } from "react-router-dom";
 
 import { useToast } from "../feedback/ToastProvider";
 import { getCachedUser, getToken } from "../../services/auth";
-import { assistDocumentation, type DocumentationAssistResponse } from "../../services/documentationAssistant";
 import { messagingApi } from "../../services/messaging";
 import type {
   ChatDirectory,
@@ -154,7 +151,6 @@ export function MessagingHub() {
   const { pushToast } = useToast();
   const user = getCachedUser();
   const authenticated = Boolean(getToken() && user?.id && user?.amo_id);
-  const tenant = user?.amo_slug || user?.amo_code || "";
   const [surface, setSurface] = useState<MessagingSurface | null>(null);
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [showDirectory, setShowDirectory] = useState(false);
@@ -166,12 +162,7 @@ export function MessagingHub() {
   const [notificationView, setNotificationView] = useState<NotificationView>("for-you");
   const [notificationFilter, setNotificationFilter] = useState<NotificationFilter>("all");
   const [notificationSearch, setNotificationSearch] = useState("");
-  const [aiNotificationId, setAiNotificationId] = useState<string | null>(null);
-  const [aiResult, setAiResult] = useState<DocumentationAssistResponse | null>(null);
-  const [aiError, setAiError] = useState("");
-  const [aiBusy, setAiBusy] = useState(false);
   const messageListRef = useRef<HTMLDivElement | null>(null);
-  const aiSerial = useRef(0);
   const seenNotificationIds = useRef(new Set<string>());
   const notificationsInitialized = useRef(false);
 
@@ -274,9 +265,6 @@ export function MessagingHub() {
       setSurface(detail.surface);
       if (detail.threadId) setSelectedThreadId(detail.threadId);
       setShowSettings(false);
-      setAiNotificationId(null);
-      setAiResult(null);
-      setAiError("");
     };
     window.addEventListener(OPEN_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_EVENT, onOpen);
@@ -317,8 +305,8 @@ export function MessagingHub() {
     seenNotificationIds.current = new Set(items.map((item) => item.id));
     for (const latest of incoming.slice(0, 3)) {
       const isChat = latest.kind === "CHAT_MESSAGE";
-      if (preferences?.in_app_enabled !== false) {
-        const priority = String(latest.priority || latest.metadata?.priority || latest.metadata?.severity || "").toUpperCase();
+      const priority = String(latest.priority || latest.metadata?.priority || latest.metadata?.severity || "").toUpperCase();
+      if (preferences?.in_app_enabled !== false && ["CRITICAL", "HIGH", "URGENT"].includes(priority)) {
         pushToast({
           title: latest.title,
           message: latest.body,
@@ -413,36 +401,6 @@ export function MessagingHub() {
     const body = draft.trim();
     if (!effectiveThreadId || !body || sendMessage.isPending) return;
     sendMessage.mutate({ threadId: effectiveThreadId, body, mentions: mentionUserIds });
-  };
-
-  const askAi = async (group: NotificationGroup) => {
-    const notification = group.latest;
-    const manualId = typeof notification.metadata?.manual_id === "string" ? notification.metadata.manual_id : null;
-    const revisionId = typeof notification.metadata?.revision_id === "string" ? notification.metadata.revision_id : null;
-    if (!tenant) return;
-    const request = ++aiSerial.current;
-    setAiNotificationId(notification.id);
-    setAiResult(null);
-    setAiError("");
-    setAiBusy(true);
-    try {
-      await markNotificationGroupSeen(group);
-      void refreshMessaging();
-      const result = await assistDocumentation(tenant, {
-        query: `Explain the controlled-document context for this portal notification: ${notification.title}. ${notification.body}`.slice(0, 500),
-        mode: "ASSIST",
-        manual_id: manualId || undefined,
-        revision_id: revisionId || undefined,
-        limit: 6,
-      });
-      if (request === aiSerial.current) setAiResult(result);
-    } catch (error) {
-      if (request === aiSerial.current) {
-        setAiError(error instanceof Error ? error.message : "Controlled-document assistance is unavailable.");
-      }
-    } finally {
-      if (request === aiSerial.current) setAiBusy(false);
-    }
   };
 
   if (!authenticated) return null;
@@ -619,9 +577,7 @@ export function MessagingHub() {
           <div className="messaging-notification-scroll">
             {notificationGroups.map((group) => {
               const notification = group.latest;
-              const canAskAi = Boolean(tenant);
               const due = dueLabel(notification);
-              const aiOpen = aiNotificationId === notification.id;
               const groupUnread = notificationGroupHasUnread(group);
               return (
                 <article className={`messaging-notification-card ${groupUnread ? "is-unread" : ""}`} data-tone={notificationTone(notification)} key={group.key}>
@@ -640,9 +596,6 @@ export function MessagingHub() {
                       ) : groupUnread ? (
                         <button type="button" onClick={() => markNotification.mutate(group)}>Mark group read</button>
                       ) : null}
-                      {canAskAi ? (
-                        <button type="button" onClick={() => void askAi(group)} disabled={aiBusy && aiOpen}><Sparkles size={13} /> {aiBusy && aiOpen ? "Checking…" : "Ask AI"}</button>
-                      ) : null}
                     </div>
                     {group.earlier.length ? (
                       <details className="messaging-notification-history">
@@ -654,28 +607,6 @@ export function MessagingHub() {
                           </div>
                         ))}
                       </details>
-                    ) : null}
-                    {aiOpen ? (
-                      <div className="messaging-notification-ai">
-                        <div className="messaging-notification-ai__heading">
-                          <span><Bot size={14} /> Controlled-document assistance</span>
-                          <button type="button" onClick={() => { aiSerial.current += 1; setAiBusy(false); setAiNotificationId(null); setAiResult(null); setAiError(""); }} aria-label="Close AI assistance"><X size={14} /></button>
-                        </div>
-                        {aiError ? <p className="messaging-error" role="alert">{aiError}</p> : null}
-                        {aiBusy ? <p>Retrieving permission-filtered controlled context…</p> : null}
-                        {aiResult ? (
-                          <>
-                            <p>{aiResult.answer}</p>
-                            {aiResult.warning ? <small>{aiResult.warning}</small> : null}
-                            <div className="messaging-notification-ai__sources">
-                              {aiResult.sources.slice(0, 4).map((source) => (
-                                <a href={source.reader_url} key={source.id}>{source.code} · {source.heading || source.title}{source.page_number ? ` · p.${source.page_number}` : ""}</a>
-                              ))}
-                            </div>
-                            <div className="messaging-notification-ai__authority"><CheckCircle2 size={13} /> The controlled source remains authoritative. AI assistance cannot approve, acknowledge, publish or alter records.</div>
-                          </>
-                        ) : null}
-                      </div>
                     ) : null}
                   </div>
                 </article>

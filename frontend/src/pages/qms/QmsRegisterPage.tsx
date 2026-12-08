@@ -279,7 +279,7 @@ const QmsRegisterPage: React.FC<QmsRegisterPageProps> = ({ embedded = false }) =
   const rows = useMemo(() => data?.items || [], [data?.items]);
   const columns = useMemo(() => context?.module.id === "evidence-vault" && data?.columns ? data.columns : deriveColumns(rows, data?.columns), [context?.module.id, data?.columns, rows]);
   const currentUser = getCachedUser();
-  const diagnosticsAuthorized = Boolean(isTenantAdmin(currentUser) || currentUser?.role === "QUALITY_MANAGER" || currentUser?.role === "QUALITY_OFFICER" || currentUser?.role === "QUALITY_INSPECTOR");
+  const diagnosticsAuthorized = Boolean(isTenantAdmin(currentUser) || currentUser?.role === "QUALITY_MANAGER" || ["QUALITY_OFFICER", "QUALITY_SUPPORT_OFFICER"].includes(currentUser?.role||"") || currentUser?.role === "QUALITY_INSPECTOR");
 
   if (!context) return <Navigate to="." replace />;
   const { amoCode, module, view } = context;

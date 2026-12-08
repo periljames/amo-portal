@@ -95,7 +95,7 @@ async function request<T>(tenant: string, suffix: string, init: RequestInit = {}
     headers,
     credentials: "same-origin",
   });
-  if (!response.ok) throw new Error(await message(response, "Retention request failed"));
+  if (!response.ok) throw Object.assign(new Error(await message(response, "Retention request failed")), { status: response.status });
   return response.json() as Promise<T>;
 }
 

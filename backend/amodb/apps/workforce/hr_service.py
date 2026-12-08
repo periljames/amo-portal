@@ -137,6 +137,10 @@ def _effective_patterns(
     return result
 
 
+def calculations_aware_end(leave):
+    return services.calculations.ensure_aware(leave.ends_at)
+
+
 def _active_leave(
     db: Session,
     *,
@@ -157,16 +161,28 @@ def _active_leave(
             models.LeaveRequestStatus.HR_APPROVED,
         ]),
         models.LeaveRequest.starts_at <= now,
-        models.LeaveRequest.ends_at > now,
-    ).order_by(models.LeaveRequest.starts_at.asc()).all()
+        or_(models.LeaveRequest.ends_at > now, (models.LeaveRequest.status == models.LeaveRequestStatus.HR_APPROVED) & models.LeaveRequest.resumption_confirmed_at.is_(None)),
+    ).order_by(models.LeaveRequest.ends_at.desc()).all()
     result: dict[str, models.LeaveRequest] = {}
     for row in rows:
         result.setdefault(row.user_id, row)
     return result
 
 
-def serialize_overtime(row: models.OvertimeRequest) -> hr_schemas.HrOvertimeRequestRead:
+def overtime_decision_stage(db,actor,row):
+    if services.effective_amo_id(actor)!=row.amo_id or actor.id==row.user_id:
+        return None
+    if not permissions.has_permission(db,user=actor,permission=permissions.PermissionCode.OVERTIME_APPROVE):return None
+    if row.status==models.OvertimeRequestStatus.SUBMITTED:
+        contract=services.active_contract_for_user(db,amo_id=row.amo_id,user_id=row.user_id,on_date=_amo_work_date(db,amo_id=row.amo_id,instant=row.starts_at))
+        return "SUPERVISOR" if getattr(contract,"supervisor_user_id",None)==actor.id else None
+    if row.status==models.OvertimeRequestStatus.SUPERVISOR_APPROVED and permissions.has_permission(db,user=actor,permission=permissions.PermissionCode.ATTENDANCE_APPROVE):return "HR"
+    return None
+
+
+def serialize_overtime(row: models.OvertimeRequest, *, db=None, actor=None) -> hr_schemas.HrOvertimeRequestRead:
     return hr_schemas.HrOvertimeRequestRead(
+        decision_stage=overtime_decision_stage(db,actor,row) if db is not None and actor is not None else None,
         id=row.id,
         amo_id=row.amo_id,
         user_id=row.user_id,
@@ -210,6 +226,7 @@ def list_overtime_requests(
     amo_id: str,
     pending_only: bool = True,
     limit: int = 200,
+    actor=None,
 ) -> list[hr_schemas.HrOvertimeRequestRead]:
     query = db.query(models.OvertimeRequest).options(
         joinedload(models.OvertimeRequest.user),
@@ -220,7 +237,12 @@ def list_overtime_requests(
             models.OvertimeRequestStatus.SUPERVISOR_APPROVED,
         ]))
     rows = query.order_by(models.OvertimeRequest.starts_at.asc(), models.OvertimeRequest.id.asc()).limit(limit).all()
-    return [serialize_overtime(row) for row in rows]
+    return [serialize_overtime(row,db=db,actor=actor) for row in rows]
+
+
+def _assert_overtime_availability(db,*,amo_id,user_id,starts_at,ends_at):
+    conflict=db.query(models.EmployeeAvailabilityEvent.id).filter(models.EmployeeAvailabilityEvent.amo_id==amo_id,models.EmployeeAvailabilityEvent.user_id==user_id,models.EmployeeAvailabilityEvent.blocking.is_(True),models.EmployeeAvailabilityEvent.starts_at<ends_at,models.EmployeeAvailabilityEvent.ends_at>starts_at).first()
+    if conflict:raise ValueError("Overtime overlaps approved leave or another blocking absence; resolve the source record first")
 
 
 def create_overtime_request(
@@ -232,6 +254,8 @@ def create_overtime_request(
 ) -> models.OvertimeRequest:
     user_id = payload.user_id or actor_user_id
     services._require_user(db, amo_id=amo_id, user_id=user_id, active_only=True)
+    from sqlalchemy.orm import lazyload
+    db.query(account_models.User).options(lazyload("*")).filter(account_models.User.id==user_id,account_models.User.amo_id==amo_id).with_for_update(of=account_models.User).one()
     on_date = _amo_work_date(db, amo_id=amo_id, instant=payload.starts_at)
     contract = db.query(models.EmploymentContract).filter(
         models.EmploymentContract.amo_id == amo_id,
@@ -244,6 +268,8 @@ def create_overtime_request(
         raise ValueError("An active employment contract is required for overtime")
     if not contract.overtime_eligible:
         raise ValueError("The employee is not eligible for overtime under the active contract")
+    if len(payload.reason.strip())<5:
+        raise ValueError("Provide an overtime reason of at least five characters")
     actual_minutes = int((payload.ends_at - payload.starts_at).total_seconds() // 60)
     requested_minutes = payload.requested_minutes or actual_minutes
     if requested_minutes < 1 or requested_minutes > actual_minutes:
@@ -257,11 +283,12 @@ def create_overtime_request(
             starts_at=payload.starts_at,
             ends_at=payload.ends_at,
         )
+    _assert_overtime_availability(db,amo_id=amo_id,user_id=user_id,starts_at=payload.starts_at,ends_at=payload.ends_at)
     duplicate = db.query(models.OvertimeRequest.id).filter(
         models.OvertimeRequest.amo_id == amo_id,
         models.OvertimeRequest.user_id == user_id,
-        models.OvertimeRequest.starts_at == payload.starts_at,
-        models.OvertimeRequest.ends_at == payload.ends_at,
+        models.OvertimeRequest.starts_at < payload.ends_at,
+        models.OvertimeRequest.ends_at > payload.starts_at,
         models.OvertimeRequest.status.notin_([
             models.OvertimeRequestStatus.REJECTED,
             models.OvertimeRequestStatus.CANCELLED,
@@ -293,12 +320,14 @@ def decide_overtime(
     request_id: str,
     payload: hr_schemas.HrOvertimeDecisionRequest,
 ) -> models.OvertimeRequest:
+    if len(payload.comment.strip())<5:
+        raise ValueError("Provide a decision comment of at least five characters")
     row = db.query(models.OvertimeRequest).options(
         joinedload(models.OvertimeRequest.user),
     ).filter(
         models.OvertimeRequest.amo_id == amo_id,
         models.OvertimeRequest.id == request_id,
-    ).with_for_update().first()
+    ).populate_existing().with_for_update(of=models.OvertimeRequest).first()
     if row is None:
         raise ValueError("Overtime request not found")
     if str(actor_user_id) == str(row.user_id):
@@ -326,6 +355,8 @@ def decide_overtime(
     )
     if row.status != expected:
         raise ValueError(f"Overtime request is not awaiting {stage.value.lower()} review")
+    if decision == models.ApprovalDecision.APPROVED:
+        _assert_overtime_availability(db,amo_id=amo_id,user_id=row.user_id,starts_at=row.starts_at,ends_at=row.ends_at)
     existing = db.query(models.OvertimeApproval.id).filter(
         models.OvertimeApproval.amo_id == amo_id,
         models.OvertimeApproval.overtime_request_id == row.id,
@@ -367,7 +398,7 @@ def _person_readiness(
     if not pattern or not pattern.work_pattern or not pattern.work_pattern.is_active:
         reasons.append("No active work pattern is assigned.")
     if leave and _value(leave.status) == models.LeaveRequestStatus.HR_APPROVED.value:
-        reasons.append("Employee is currently on approved leave.")
+        reasons.append("Return from leave has not yet been confirmed." if calculations_aware_end(leave) <= _utcnow() else "Employee is currently on approved leave.")
 
     if status_value == models.EmploymentStatus.SUSPENDED.value:
         state = "BLOCKED"
@@ -802,7 +833,7 @@ def dashboard(
         attendance_exception_count=pending_counts["attendance_exception"],
         metrics=metrics,
         action_queue=actions[:100],
-        pending_overtime=[serialize_overtime(row) for row in pending_overtime_rows],
+        pending_overtime=[serialize_overtime(row,db=db,actor=current_user) for row in pending_overtime_rows],
         attendance_exceptions=[
             serialize_attendance_exception(
                 row,
@@ -907,7 +938,7 @@ def _person_readiness_for_user(
     if not work_pattern or not work_pattern.is_active:
         reasons.append("No active work pattern is assigned.")
     if leave and _value(leave.status) == models.LeaveRequestStatus.HR_APPROVED.value:
-        reasons.append("Employee is currently on approved leave.")
+        reasons.append("Return from leave has not yet been confirmed." if calculations_aware_end(leave) <= _utcnow() else "Employee is currently on approved leave.")
 
     if status_value == models.EmploymentStatus.SUSPENDED.value:
         state = "BLOCKED"

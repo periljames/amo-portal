@@ -236,8 +236,7 @@ def _run_worker(action: str, content: bytes) -> tuple[dict[str, Any], bytes | No
             str(output_path),
             str(metadata_path),
         ]
-        env = dict(os.environ)
-        env["PYTHONNOUSERSITE"] = "1"
+        env = base.pdf_worker_environment()
         try:
             completed = subprocess.run(
                 command,

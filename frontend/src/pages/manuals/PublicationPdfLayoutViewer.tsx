@@ -36,6 +36,8 @@ type PublicationPdfLayoutViewerProps = {
   originalDownloadUrl?: string;
   originalDownloadLabel?: string;
   printUrl?: string;
+  favourite?: boolean;
+  onToggleFavourite?: () => void;
   title: string;
   sourceByteLength?: number | null;
   uncontrolled?: boolean;
@@ -110,11 +112,6 @@ function indexing(index?: DocumentationIndexState | null): boolean {
   return ["PENDING", "RUNNING"].includes(String(index?.status || "").toUpperCase());
 }
 
-function humanize(value: unknown, fallback = "Pending review"): string {
-  const text = String(value ?? "").trim();
-  return text ? text.replaceAll("_", " ") : fallback;
-}
-
 function searchResultPage(button: Element): number | null {
   const label = button.querySelector("small")?.textContent || "";
   const match = label.match(/\bpage\s+(\d+)\b/i);
@@ -133,6 +130,8 @@ function searchResultPage(button: Element): number | null {
  */
 export default function PublicationPdfLayoutViewer({
   fileUrl,
+  favourite,
+  onToggleFavourite,
   originalDownloadUrl,
   originalDownloadLabel,
   printUrl,
@@ -331,6 +330,8 @@ export default function PublicationPdfLayoutViewer({
   const referencesByPage = useMemo(() => {
     const grouped = new Map<number, DocumentationReference[]>();
     for (const reference of allReferences) {
+      // Unresolved matches belong in Document Control, not the reader's links.
+      if (!reference.target?.reader_url) continue;
       const page = Number(reference.source?.page_number || 0);
       if (!page) continue;
       grouped.set(page, [...(grouped.get(page) || []), reference]);
@@ -342,7 +343,19 @@ export default function PublicationPdfLayoutViewer({
     allReferences.find(
       (reference) => reference.id === (activeReferenceId || selectedReferenceId),
     ) || null;
-  const currentReferences = referencesByPage.get(currentPage) || [];
+  const currentReferences = useMemo(() => {
+    const unique = new Map<string, DocumentationReference>();
+    for (const reference of referencesByPage.get(currentPage) || []) {
+      const target = reference.target!;
+      const key = `${target.manual_id}:${target.revision_id}`;
+      if (!unique.has(key)) unique.set(key, reference);
+    }
+    return [...unique.values()];
+  }, [referencesByPage, currentPage]);
+
+  useEffect(() => {
+    setReferenceListOpen(false);
+  }, [currentPage, fileUrl]);
   const annotationsByPage = useMemo(() => {
     const grouped = new Map<number, typeof governedAnnotations>();
     for (const annotation of governedAnnotations) {
@@ -373,7 +386,10 @@ export default function PublicationPdfLayoutViewer({
     if (!root) return;
     let frame: number | null = null;
 
-    const measureAvailableHeight = () => {
+    const measureAvailableHeight = (event?: Event) => {
+      // Scrolling pages inside the reader does not move its outer boundary.
+      // Avoid a layout read/write on every virtualized PDF scroll event.
+      if (event?.type === "scroll" && event.target instanceof Node && root.contains(event.target)) return;
       if (frame !== null) window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
         frame = null;
@@ -389,7 +405,7 @@ export default function PublicationPdfLayoutViewer({
     measureAvailableHeight();
     const observer = typeof ResizeObserver === "undefined"
       ? null
-      : new ResizeObserver(measureAvailableHeight);
+      : new ResizeObserver(() => measureAvailableHeight());
     if (root.parentElement) observer?.observe(root.parentElement);
     window.addEventListener("resize", measureAvailableHeight, { passive: true });
     window.addEventListener("scroll", measureAvailableHeight, { passive: true, capture: true });
@@ -461,15 +477,17 @@ export default function PublicationPdfLayoutViewer({
             <button
               type="button"
               className="publication-page-links-button"
+              aria-expanded={referenceListOpen}
+              aria-label={`Related documents on page ${currentPage}: ${currentReferences.length}`}
               onClick={() => setReferenceListOpen((value) => !value)}
             >
               <Link2 size={14} />
-              {currentReferences.length} linked
+              Related documents ({currentReferences.length})
             </button>
             {referenceListOpen ? (
               <div className="publication-page-links-popover">
                 <header>
-                  <strong>Linked items on page {currentPage}</strong>
+                  <strong>Related documents on page {currentPage}</strong>
                   <button
                     type="button"
                     onClick={() => setReferenceListOpen(false)}
@@ -487,11 +505,9 @@ export default function PublicationPdfLayoutViewer({
                   >
                     <List size={14} />
                     <span>
-                      <strong>{reference.raw_token}</strong>
+                      <strong>{reference.target?.code}</strong>
                       <small>
-                        {reference.target
-                          ? `${reference.target.code} · ${reference.target.title}`
-                          : `${humanize(reference.status)} · awaiting Document Control`}
+                        {reference.target?.title}
                       </small>
                     </span>
                   </button>
@@ -502,6 +518,8 @@ export default function PublicationPdfLayoutViewer({
         ) : null}
 
         <PdfReaderCore
+          favourite={favourite}
+          onToggleFavourite={onToggleFavourite}
           key={readerIdentityKey}
           fileUrl={fileUrl}
           originalDownloadUrl={originalDownloadUrl || fileUrl}

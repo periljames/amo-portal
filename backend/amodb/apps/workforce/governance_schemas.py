@@ -34,10 +34,13 @@ class OrganogramPositionRead(GovernanceSchema):
 
 class OrganogramRead(GovernanceSchema):
     as_of: date
-    topology_basis: Literal["CURRENT"] = "CURRENT"
+    topology_basis: Literal["CURRENT", "HISTORICAL"] = "CURRENT"
     positions: list[OrganogramPositionRead]
     relationships: list[ReportingRelationshipRead]
     unresolved_user_ids: list[str]
+    people: dict[str, str] = Field(default_factory=dict)
+    appointments: list[dict] = Field(default_factory=list)
+    units: list[dict] = Field(default_factory=list)
 
 
 class GovernedPeopleFilterInput(hr_schemas.HrPeopleFilterInput):
@@ -132,7 +135,7 @@ class OrgUnitWrite(GovernanceSchema):
     legacy_department_id: str | None = None
     code: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=255)
-    unit_type: Literal["DEPARTMENT", "SECTION", "TEAM", "MATRIX", "OTHER"] = "TEAM"
+    unit_type: Literal["COMPANY", "DIVISION", "DEPARTMENT", "SECTION", "TEAM", "BASE", "STATION", "MATRIX", "OTHER"] = "TEAM"
     description: str | None = Field(default=None, max_length=2000)
     is_active: bool = True
     sort_order: int = Field(default=100, ge=0, le=100000)

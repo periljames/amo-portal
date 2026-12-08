@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, lazyload
 
 from ..accounts import models as account_models, services as account_services
 from ..accounts.tenant_authority import tenant_member
@@ -39,7 +39,7 @@ def _user(db: Session, *, amo_id: str, user_id: str, include_inactive: bool = Fa
     )
     if not include_inactive:
         query = query.filter(account_models.User.is_active.is_(True))
-    row = query.with_for_update().first()
+    row = query.with_for_update(of=account_models.User).first()
     if row is None:
         raise ValueError("The selected personnel record is inactive, missing, or a system account")
     return row
@@ -153,7 +153,7 @@ def _version_contract(db: Session, *, contract, effective_on: date, actor_user_i
 
 
 def _placement_on(db: Session, *, amo_id: str, user_id: str, placement_type: str, on_date: date):
-    return db.query(governance_models.WorkforcePersonPlacement).filter(
+    return db.query(governance_models.WorkforcePersonPlacement).options(lazyload("*")).filter(
         governance_models.WorkforcePersonPlacement.amo_id == amo_id,
         governance_models.WorkforcePersonPlacement.user_id == user_id,
         governance_models.WorkforcePersonPlacement.placement_type == placement_type,
@@ -165,7 +165,7 @@ def _placement_on(db: Session, *, amo_id: str, user_id: str, placement_type: str
     ).order_by(
         governance_models.WorkforcePersonPlacement.effective_from.desc(),
         governance_models.WorkforcePersonPlacement.id.desc(),
-    ).with_for_update().first()
+    ).with_for_update(of=governance_models.WorkforcePersonPlacement).first()
 
 
 def _end_placement(row, *, effective_on: date):
@@ -220,7 +220,9 @@ def _assign_organization(db: Session, *, amo_id: str, user, payload, actor_user_
         source=current, effective_to=old_end,
     )
     row.effective_to = old_end
-    if placement_type == "PRIMARY" and org.legacy_department_id:
+    from .offboarding_governance import tenant_today
+    if (placement_type == "PRIMARY" and org.legacy_department_id
+            and payload["effective_on"] <= tenant_today(db, amo_id=amo_id)):
         user.department_id = org.legacy_department_id
     return "SUCCEEDED", "ORGANIZATION_ASSIGNED", "Organisation placement assigned", {
         "placement_id": str(row.id), "org_unit_id": str(org.id), "placement_type": placement_type,
@@ -279,12 +281,15 @@ def _assign_position(db: Session, *, amo_id: str, user, payload, actor_user_id: 
             contract.supervisor_user_id = None
             contract.updated_by_user_id = actor_user_id
             supervisor_cleared = True
-    user.position_title = preferred_title or position.canonical_title
-    account_role_synced = hierarchy_roles.sync_account_for_position(db, user, position)
+    from .offboarding_governance import tenant_today
+    account_role_synced = False
+    if payload["effective_on"] <= tenant_today(db, amo_id=amo_id):
+        account_role_synced = hierarchy_roles.sync_account_for_position(db, user, position)
+        user.position_title = preferred_title or position.canonical_title
     return "SUCCEEDED", "POSITION_ASSIGNED", "Canonical position assigned", {
         "placement_id": str(row.id),
         "position_id": str(position.id),
-        "title": user.position_title,
+        "title": preferred_title or position.canonical_title,
         "supervisor_cleared": supervisor_cleared,
         "account_role_synced": account_role_synced,
     }
@@ -386,7 +391,7 @@ def _update_groups(db: Session, *, amo_id: str, user, payload, actor_user_id: st
     ).filter(
         account_models.UserGroup.amo_id == amo_id,
         account_models.UserGroupMember.user_id == user.id,
-    ).with_for_update().all()
+    ).with_for_update(of=account_models.UserGroupMember).all()
     by_group = {str(row.group_id): row for row in existing}
     mode = payload["group_mode"]
     changed = 0
@@ -401,7 +406,7 @@ def _update_groups(db: Session, *, amo_id: str, user, payload, actor_user_id: st
         for group_id in group_ids:
             if group_id not in by_group:
                 db.add(account_models.UserGroupMember(
-                    group_id=group_id, user_id=user.id, added_by_user_id=actor_user_id,
+                    amo_id=amo_id, group_id=group_id, user_id=user.id, added_by_user_id=actor_user_id,
                 ))
                 changed += 1
     if changed == 0:
@@ -447,7 +452,7 @@ def _execute_offboarding(db: Session, *, plan, actor_user_id: str | None = None)
     user = db.query(account_models.User).filter(
         account_models.User.amo_id == plan.amo_id,
         account_models.User.id == plan.user_id,
-    ).with_for_update().first()
+    ).with_for_update(of=account_models.User).first()
     if user is None:
         plan.status = "FAILED"
         return False
@@ -468,7 +473,7 @@ def _execute_offboarding(db: Session, *, plan, actor_user_id: str | None = None)
             models.EmploymentContract.user_id == plan.user_id,
             or_(models.EmploymentContract.effective_to.is_(None),
                 models.EmploymentContract.effective_to >= plan.effective_on),
-        ).with_for_update().all()
+        ).with_for_update(of=models.EmploymentContract).all()
         for contract in contracts:
             contract.employment_status = models.EmploymentStatus.TERMINATED
             contract.effective_to = max(contract.effective_from, plan.effective_on)
@@ -478,7 +483,7 @@ def _execute_offboarding(db: Session, *, plan, actor_user_id: str | None = None)
         governance_models.WorkforcePersonPlacement.user_id == plan.user_id,
         or_(governance_models.WorkforcePersonPlacement.effective_to.is_(None),
             governance_models.WorkforcePersonPlacement.effective_to >= plan.effective_on),
-    ).with_for_update().all()
+    ).with_for_update(of=governance_models.WorkforcePersonPlacement).all()
     for placement in placements:
         placement.effective_to = max(placement.effective_from, plan.effective_on)
         placement.updated_by_user_id = actor_user_id or plan.requested_by_user_id
@@ -527,6 +532,9 @@ def process_personnel_mutation_item(db: Session, *, operation, item, actor):
         db, amo_id=str(operation.amo_id), user=user, payload={**payload, "contract_settings": settings},
         actor_user_id=str(actor.id),
     )
+    db.flush()
+    from ..workflow.engine import reconcile_pending_approvals
+    reconcile_pending_approvals(db, amo_id=str(operation.amo_id))
     audit_services.log_event(
         db, amo_id=str(operation.amo_id), actor_user_id=str(actor.id),
         entity_type="User", entity_id=str(user.id), action=mutation_type.lower(),

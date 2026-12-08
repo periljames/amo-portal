@@ -29,7 +29,7 @@ from amodb.security import get_current_active_user
 
 router = APIRouter(prefix="/api/maintenance/{amo_code}/quality/external-qualification",
                    tags=["QMS external provider qualification"])
-QUALITY = {"QUALITY_MANAGER", "QUALITY_OFFICER"}
+QUALITY = {"QUALITY_MANAGER", "QUALITY_OFFICER", "QUALITY_SUPPORT_OFFICER"}
 MAINTENANCE = {"BASE_MAINTENANCE_MANAGER", "LINE_MAINTENANCE_MANAGER", "WORKSHOP_MANAGER"}
 SAFETY = {"SAFETY_MANAGER"}
 BASE_CHECKS = [

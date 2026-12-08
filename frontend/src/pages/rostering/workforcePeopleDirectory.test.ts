@@ -7,17 +7,17 @@ function readSource(relativePath: string): string {
   return readFileSync(new URL(relativePath, import.meta.url), "utf8");
 }
 
-const directorySource = readSource("./components/WorkforcePeopleDirectory.tsx");
-const bulkSource = readSource("./components/WorkforceBulkSetupPanel.tsx");
-const governanceSource = readSource("./components/WorkforceGovernancePanel.tsx");
-const wrapperSource = readSource("./components/WorkforceHrWorkspaceV2.tsx");
-const operationsSource = readSource("./components/WorkforceOperationsWorkspace.tsx");
-const pagesSource = readSource("./WorkforceRosteringPagesV2.tsx");
+const directorySource = readSource("../people/components/WorkforcePeopleDirectory.tsx");
+const bulkSource = readSource("../people/components/WorkforceBulkSetupPanel.tsx");
+const governanceSource = readSource("../people/components/WorkforceGovernancePanel.tsx");
+const wrapperSource = readSource("../people/PeoplePage.tsx");
+const operationsSource = readSource("../people/components/WorkforceOperationsWorkspace.tsx");
+const pagesSource = readSource("./RosteringPages.tsx");
 const serviceSource = readSource("../../services/workforceHr.ts");
 const typeSource = readSource("../../types/workforceHr.ts");
-const cssSource = readSource("./components/workforce-people-directory.css");
-const bulkCssSource = readSource("./components/workforce-bulk-setup.css");
-const governanceCssSource = readSource("./components/workforce-governance.css");
+const cssSource = readSource("../people/components/workforce-people-directory.css");
+const bulkCssSource = readSource("../people/components/workforce-bulk-setup.css");
+const governanceCssSource = readSource("../people/components/workforce-governance.css");
 
 describe("Scalable Workforce people directory", () => {
   it("uses server-side pagination with bounded page sizes", () => {
@@ -96,7 +96,7 @@ describe("Scalable Workforce people directory", () => {
     expect(bulkSource).toContain('value !== "ANY"');
     expect(bulkSource).toContain("contract_state: selectedFilter");
     expect(bulkSource).toContain('selectedFilter(p.get("bulk_pattern"))');
-    expect(bulkSource).toContain("legacyPatternDefault ? null");
+    expect(bulkSource).not.toContain("legacyPatternDefault");
     expect(bulkSource).toContain('className="workforce-bulk__filter-rail"');
     expect(bulkCssSource).toContain("grid-template-columns: 1fr");
   });
@@ -135,20 +135,15 @@ describe("Scalable Workforce people directory", () => {
     expect(serviceSource).toContain('cache: "no-store"');
   });
 
-  it("separates the register, governance, batch setup and operational queues", () => {
-    expect(pagesSource).toContain("WorkforceHrWorkspaceV2");
-    expect(wrapperSource).toContain("People & contracts");
-    expect(wrapperSource).toContain("Organization & roles");
-    expect(wrapperSource).toContain("Batch setup");
-    expect(wrapperSource).toContain("Contracts and work patterns");
-    expect(wrapperSource).toContain("Leave, time & patterns");
-    expect(wrapperSource).toContain("WorkforceGovernancePanel");
+  it("separates People from duty planning", () => {
+    expect(pagesSource).not.toContain("WorkforceHrWorkspace");
+    expect(wrapperSource).toContain("workforce.view_sensitive");
+    expect(wrapperSource).toContain("WorkforcePeopleDirectory");
     expect(wrapperSource).toContain("WorkforceOperationsWorkspace");
-    expect(wrapperSource).not.toContain('import("./WorkforceHrWorkspace")');
-    expect(operationsSource).toMatch(/type (OperationsSection|Section) = "overview" \| "leave" \| "time" \| "patterns"/);
-    expect(operationsSource).not.toContain('label: "People & contracts"');
-    expect(operationsSource).toContain('pattern_state: "MISSING"');
-    expect(operationsSource).toContain("page_size: 25");
     expect(wrapperSource).toContain("getWorkforceHrDashboard(1)");
+    expect(wrapperSource).toContain('initialMode="personnel"');
+    expect(governanceSource).not.toContain("setMode");
+    expect(governanceSource).toContain('<summary>Filters & sorting</summary>');
+    expect(governanceSource).toContain("aria-label={`Select ${row.full_name}`}");
   });
 });

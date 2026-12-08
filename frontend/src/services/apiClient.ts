@@ -391,7 +391,7 @@ export async function apiRequest<T>(path: string, options: ApiClientOptions = {}
               // work. Live authority and explicit cache opt-outs stay excluded.
               cache: method === "GET" && offline?.cache !== false && !isQmsLiveAuthority(path),
               cacheTtlMs: offline?.cacheTtlMs ?? effectiveCacheTtlMs,
-              allowStaleFallback: offline?.allowStaleFallback !== false,
+              allowStaleFallback: !isQmsLiveAuthority(path) && offline?.allowStaleFallback !== false,
               queueMutation: offline?.queueMutation,
               queueOnly: offline?.queueOnly,
               entityType: offline?.entityType,

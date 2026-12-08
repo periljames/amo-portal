@@ -2,6 +2,7 @@ export interface DownloadedFile {
   blob: Blob;
   filename: string;
   contentType: string | null;
+  sourceSha256?: string;
 }
 
 export interface DownloadRequestOptions {
@@ -94,8 +95,13 @@ export function saveDownloadedFile(file: DownloadedFile | Blob, overrideFilename
   link.download = filename;
   document.body.appendChild(link);
   link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => window.URL.revokeObjectURL(url), 250);
+  // Chromium may start the save asynchronously (especially large PDFs).
+  // Retain both the target and object URL until the browser has consumed it.
+  link.hidden = true;
+  window.setTimeout(() => {
+    link.remove();
+    window.URL.revokeObjectURL(url);
+  }, 60_000);
 }
 
 async function readBlobText(blob: Blob | null | undefined): Promise<string> {
@@ -160,6 +166,7 @@ export async function downloadWithXhr(options: DownloadRequestOptions): Promise<
             blob: xhr.response as Blob,
             filename: resolveDownloadFilename(xhr.getResponseHeader("Content-Disposition"), fallbackFilename, contentType),
             contentType,
+            sourceSha256: xhr.getResponseHeader("X-Source-SHA256") || undefined,
           });
         });
 

@@ -48,7 +48,7 @@ export default function AdminAmoManagementPage() {
   }
   const workflows = [
     ["People & access", "Enrol people, assign departments and manage employment changes.", "admin/users"],
-    ["Organisation structure", "Maintain positions, reporting lines and personnel appointments.", "rostering/settings?section=workforce&workforce_view=governance"],
+    ["Organisation structure", "Maintain positions, reporting lines and personnel appointments.", "people/organisation"],
     ["Administrator governance", "Appoint administrators, review requests and manage appointment duration.", "access-governance"],
     ["Bases & departments", "Maintain operating locations and department enrolment destinations.", "admin/amo-assets?section=bases"],
     ["Release assets", "Upload, preview and download the AMO logo and CRS PDF template.", "admin/amo-assets?section=assets"],

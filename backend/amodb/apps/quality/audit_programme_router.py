@@ -11,10 +11,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import or_
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, selectinload, object_session
 
 from amodb.apps.accounts import models as account_models
-from amodb.apps.notifications import service as notification_service
 from amodb.database import get_read_db, get_write_db
 
 from . import models
@@ -30,7 +29,9 @@ from .audit_programme_optimizer import ALGORITHM_VERSION, WEIGHTS, recommended_w
 from .excellence_models import QualityIntelligenceReview
 from .planner_schedule_models import QMSPlannerScheduleMetadata
 from .schedule_weekend import add_business_days, next_weekday
-from .tenant_security import TenantContext, assert_quality_permission, require_quality_permission, set_postgres_tenant_context
+from .tenant_security import TenantContext, assert_quality_permission, require_quality_permission, set_postgres_tenant_context, write_tenant_context
+
+from . import audit_programme_approval
 
 router = APIRouter(prefix="/audit-programmes", tags=["Quality audit programme"])
 
@@ -160,6 +161,7 @@ class ProgrammePatch(BaseModel):
 class ProgrammeTransition(BaseModel):
     target_status: ProgrammeStatus
     reason: str = Field(min_length=3)
+    expected_revision: str | None = Field(default=None, max_length=128)
 
 
 class ProgrammeAmendment(BaseModel):
@@ -324,6 +326,7 @@ class ProgrammeItemPatch(BaseModel):
 class ProgrammeQualityReview(BaseModel):
     decision: Literal["FORWARD", "RETURN"]
     reason: str = Field(min_length=3)
+    expected_revision: str | None = Field(default=None, max_length=128)
 
 
 def _utcnow() -> datetime:
@@ -687,6 +690,8 @@ def _programme_dict(programme: QualityAuditProgramme, *, detail: bool = False) -
         "readiness": _programme_readiness(programme),
     }
     if detail:
+        session = object_session(programme)
+        result["approval_workflow"] = audit_programme_approval.summary(session, programme) if session else None
         result["items"] = [_item_dict(item) for item in items]
         result["events"] = [
             {"id": str(event.id), "event_type": event.event_type, "reason": event.reason,
@@ -729,24 +734,6 @@ def _programme_action_url(ctx: TenantContext, programme: QualityAuditProgramme) 
     )
 
 
-def _active_programme_role_users(
-    db: Session,
-    *,
-    amo_id: str,
-    role_name: str,
-    exclude_user_id: str | None = None,
-) -> list[account_models.User]:
-    query = db.query(account_models.User).filter(
-        account_models.User.amo_id == amo_id,
-        account_models.User.role == account_models.AccountRole(role_name),
-        account_models.User.is_active.is_(True),
-        account_models.User.is_system_account.is_(False),
-    )
-    if exclude_user_id:
-        query = query.filter(account_models.User.id != exclude_user_id)
-    return query.all()
-
-
 def _notify_programme_users(
     db: Session,
     *,
@@ -776,7 +763,7 @@ def _notify_programme_users(
     severity = models.QMSNotificationSeverity.ACTION_REQUIRED if action_required else models.QMSNotificationSeverity.INFO
     queued = 0
     for user_id, user in recipients.items():
-        db.add(models.QMSNotification(
+        notice = models.QMSNotification(
             amo_id=ctx.amo_id,
             user_id=user_id,
             message=message,
@@ -786,33 +773,17 @@ def _notify_programme_users(
             action_label="Open audit programme",
             entity_type="AUDIT_PROGRAMME",
             entity_id=str(programme.id),
-        ))
+        )
+        db.add(notice)
+        db.flush()
         queued += 1
         if getattr(user, "email", None):
-            try:
-                notification_service.send_email(
-                    template_key=template_key,
-                    recipient=user.email,
-                    subject=subject,
-                    context={
-                        "programme_id": str(programme.id),
-                        "programme_ref": programme.programme_ref,
-                        "programme_title": programme.title,
-                        "message": message,
-                        "action_url": action_url,
-                    },
-                    correlation_id=f"audit-programme:{programme.id}:{correlation_suffix}:{user_id}",
-                    critical=False,
-                    amo_id=ctx.amo_id,
-                    db=db,
-                    recipient_user_id=user_id,
-                    audit_context={"purpose": "audit-programme-approval", "stage": correlation_suffix},
-                )
-                queued += 1
-            except Exception:
-                # Approval is never blocked by an unavailable optional delivery provider;
-                # the durable in-app notification above remains authoritative.
-                continue
+            from amodb.apps.platform.saas_queue import enqueue_job
+            enqueue_job(db, job_type="WORKFLOW_NOTIFICATION", tenant_id=ctx.amo_id,
+                payload={"notification_id": str(notice.id), "template_key": template_key, "subject": subject},
+                idempotency_key=f"audit-programme:{programme.id}:{correlation_suffix}:{user_id}"[:160],
+                created_by=ctx.user_id, commit=False)
+            queued += 1
     return queued
 
 
@@ -1738,31 +1709,18 @@ _EVENT_BY_TARGET = {"UNDER_REVIEW": "SUBMITTED_FOR_REVIEW", "DRAFT": "RETURNED_T
 
 @router.post("/{programme_id}/transitions")
 def transition_programme(programme_id: str, payload: ProgrammeTransition, request: Request,
-    ctx: TenantContext = Depends(require_quality_permission("qms.audit.view")), db: Session = Depends(get_write_db)) -> dict[str, Any]:
+    ctx: TenantContext = Depends(write_tenant_context), db: Session = Depends(get_write_db)) -> dict[str, Any]:
     set_postgres_tenant_context(db, amo_id=ctx.amo_id, user_id=ctx.user_id)
+    from amodb.apps.workforce.supervisor_governance import lock_organisation
+    lock_organisation(db, amo_id=ctx.amo_id)
     row = _load_programme(db, ctx.amo_id, programme_id, for_update=True)
-    if payload.target_status == "APPROVED":
-        assert_quality_permission(db, ctx, "qms.audit.programme.approve")
-    elif payload.target_status == "DRAFT" and row.status == "UNDER_REVIEW":
-        assert_quality_permission(
-            db,
-            ctx,
-            "qms.audit.programme.approve" if row.quality_reviewed_at else "qms.audit.programme.quality_review",
-        )
-    else:
+    # Controlled decisions are evaluated with the assigned task and source scope
+    # by the adapter below. A tenant-wide capability precheck would incorrectly
+    # discard legitimate department-scoped secondary appointments.
+    if not (row.status == "UNDER_REVIEW" and payload.target_status in {"APPROVED", "DRAFT"}):
         assert_quality_permission(db, ctx, "qms.audit.manage")
     if payload.target_status not in _TRANSITIONS.get(row.status, set()):
         raise HTTPException(status_code=409, detail=f"Audit programme cannot transition from {row.status} to {payload.target_status}.")
-    if payload.target_status == "UNDER_REVIEW" and not _active_programme_role_users(
-        db,
-        amo_id=ctx.amo_id,
-        role_name="QUALITY_MANAGER",
-        exclude_user_id=ctx.user_id,
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Assign a different active Quality Manager before submitting this programme for independent review.",
-        )
     if payload.target_status in {"UNDER_REVIEW", "APPROVED"}:
         optimizer = _optimizer_payload(db, row)
         readiness = _programme_readiness(row, mandatory_coverage_gaps=int(optimizer["summary"]["mandatory_coverage_gaps"]))
@@ -1776,6 +1734,16 @@ def transition_programme(programme_id: str, payload: ProgrammeTransition, reques
             status_code=status.HTTP_409_CONFLICT,
             detail="Quality Manager review must be recorded before Accountable Executive approval.",
         )
+    if payload.target_status == "UNDER_REVIEW":
+        audit_programme_approval.submit(db, row, ctx)
+    elif payload.target_status in {"APPROVED", "DRAFT"} and row.status == "UNDER_REVIEW":
+        capability = "qms.audit.programme.approve" if row.quality_reviewed_at else "qms.audit.programme.quality_review"
+        completed = audit_programme_approval.decide(db, row, ctx, capability=capability,
+            decision="APPROVE" if payload.target_status == "APPROVED" else "RETURN", reason=payload.reason,
+            expected_revision=payload.expected_revision)
+        if not completed:
+            db.commit()
+            return _programme_dict(row, detail=True)
     before = _programme_snapshot(row)
     now = _utcnow()
     row.status = payload.target_status
@@ -1812,19 +1780,7 @@ def transition_programme(programme_id: str, payload: ProgrammeTransition, reques
     if schedule_generation is not None:
         after["schedule_generation"] = schedule_generation
     _event(db, row, ctx, _EVENT_BY_TARGET[row.status], payload.reason, before, after)
-    if row.status == "UNDER_REVIEW":
-        _notify_programme_users(
-            db,
-            programme=row,
-            ctx=ctx,
-            role_names=("QUALITY_MANAGER",),
-            message=f"{row.programme_ref} is ready for Quality Manager review. {payload.reason.strip()}",
-            subject=f"Quality review required · {row.programme_ref}",
-            template_key="qms_audit_programme_quality_review_required",
-            correlation_suffix=f"submitted:{row.submitted_at.isoformat()}",
-            action_required=True,
-        )
-    elif row.status == "DRAFT":
+    if row.status == "DRAFT":
         _notify_programme_users(
             db,
             programme=row,
@@ -1841,7 +1797,6 @@ def transition_programme(programme_id: str, payload: ProgrammeTransition, reques
             db,
             programme=row,
             ctx=ctx,
-            role_names=("QUALITY_MANAGER", "QUALITY_OFFICER"),
             extra_user_ids=(row.owner_user_id, row.submitted_by_user_id),
             message=f"{row.programme_ref} received Accountable Executive approval and is ready to publish. {payload.reason.strip()}",
             subject=f"Programme approved · {row.programme_ref}",
@@ -1878,20 +1833,34 @@ def transition_programme(programme_id: str, payload: ProgrammeTransition, reques
 def quality_review_programme(
     programme_id: str,
     payload: ProgrammeQualityReview,
-    ctx: TenantContext = Depends(require_quality_permission("qms.audit.programme.quality_review")),
+    ctx: TenantContext = Depends(write_tenant_context),
     db: Session = Depends(get_write_db),
 ) -> dict[str, Any]:
     set_postgres_tenant_context(db, amo_id=ctx.amo_id, user_id=ctx.user_id)
+    from amodb.apps.workforce.supervisor_governance import lock_organisation
+    lock_organisation(db, amo_id=ctx.amo_id)
     row = _load_programme(db, ctx.amo_id, programme_id, for_update=True)
     if row.status != "UNDER_REVIEW":
         raise HTTPException(status_code=409, detail="Only a submitted programme can receive Quality Manager review.")
     if payload.decision == "FORWARD" and row.quality_reviewed_at:
         raise HTTPException(status_code=409, detail="Quality Manager review is already recorded for this revision.")
-    if payload.decision == "FORWARD" and str(row.submitted_by_user_id or "") == ctx.user_id:
+    if payload.decision == "FORWARD" and not ctx.admin_view and str(row.submitted_by_user_id or "") == ctx.user_id:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="The person who submitted the programme cannot also record the independent Quality Manager review.",
         )
+    if payload.decision == "FORWARD":
+        optimizer = _optimizer_payload(db, row)
+        readiness = _programme_readiness(row, mandatory_coverage_gaps=int(optimizer["summary"]["mandatory_coverage_gaps"]))
+        if not readiness["ready_for_approval"]:
+            raise HTTPException(409, detail={"message": "The programme is no longer ready for Quality review.", "blockers": readiness["blockers"]})
+    completed = audit_programme_approval.decide(db, row, ctx,
+        capability="qms.audit.programme.quality_review",
+        decision="RETURN" if payload.decision == "RETURN" else "APPROVE", reason=payload.reason,
+        expected_revision=payload.expected_revision)
+    if not completed:
+        db.commit()
+        return _programme_dict(row, detail=True)
     before = _programme_snapshot(row)
     now = _utcnow()
     if payload.decision == "RETURN":
@@ -1908,45 +1877,30 @@ def quality_review_programme(
         template_key = "qms_audit_programme_quality_review_returned"
         role_names: tuple[str, ...] = ()
     else:
-        if not _active_programme_role_users(
-            db,
-            amo_id=ctx.amo_id,
-            role_name="ACCOUNTABLE_EXECUTIVE",
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Assign an active Accountable Executive before forwarding this programme for final approval.",
-            )
-        optimizer = _optimizer_payload(db, row)
-        readiness = _programme_readiness(row, mandatory_coverage_gaps=int(optimizer["summary"]["mandatory_coverage_gaps"]))
-        if not readiness["ready_for_approval"]:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail={"message": "The programme is no longer ready for Quality review.", "blockers": readiness["blockers"]},
-            )
         row.quality_reviewed_by_user_id = ctx.user_id
         row.quality_reviewed_at = now
         event_type = "QUALITY_REVIEW_COMPLETED"
-        recipients = ()
+        recipients = tuple((audit_programme_approval.summary(db, row) or {}).get("reviewer_user_ids", []))
         notification_message = f"{row.programme_ref} passed Quality Manager review and requires Accountable Executive approval. {payload.reason.strip()}"
         subject = f"Executive approval required · {row.programme_ref}"
         template_key = "qms_audit_programme_executive_approval_required"
-        role_names = ("ACCOUNTABLE_EXECUTIVE",)
+        role_names = ()
     row.updated_by_user_id = ctx.user_id
     row.updated_at = now
     _event(db, row, ctx, event_type, payload.reason, before, _programme_snapshot(row))
-    _notify_programme_users(
-        db,
-        programme=row,
-        ctx=ctx,
-        role_names=role_names,
-        extra_user_ids=recipients,
-        message=notification_message,
-        subject=subject,
-        template_key=template_key,
-        correlation_suffix=f"quality-review:{payload.decision.lower()}:{now.isoformat()}",
-        action_required=True,
-    )
+    if payload.decision == "RETURN":
+        _notify_programme_users(
+            db,
+            programme=row,
+            ctx=ctx,
+            role_names=role_names,
+            extra_user_ids=recipients,
+            message=notification_message,
+            subject=subject,
+            template_key=template_key,
+            correlation_suffix=f"quality-review:{payload.decision.lower()}:{now.isoformat()}",
+            action_required=True,
+        )
     db.commit()
     set_postgres_tenant_context(db, amo_id=ctx.amo_id, user_id=ctx.user_id)
     return _programme_dict(_load_programme(db, ctx.amo_id, programme_id), detail=True)

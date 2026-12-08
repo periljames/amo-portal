@@ -70,6 +70,8 @@ from .apps.finance.router import router as finance_router
 from .apps.audit.router import router as audit_router
 from .apps.audit.router_events import router as audit_events_router
 from .apps.notifications.router import router as notifications_router
+from .apps.workforce.duty_router import router as duty_operations_router
+from .apps.tasks.work_router import router as staff_work_router
 from .apps.tasks.router import router as tasks_router
 from .apps.accounts.router_billing import router as billing_router
 from .apps.bootstrap.router import router as bootstrap_router
@@ -778,6 +780,8 @@ app.include_router(audit_router)
 app.include_router(audit_events_router)
 app.include_router(notifications_router)
 app.include_router(tasks_router)
+app.include_router(staff_work_router)
+app.include_router(duty_operations_router)
 app.include_router(bootstrap_router)
 app.include_router(integrations_router)
 app.include_router(events_router)

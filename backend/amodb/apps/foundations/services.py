@@ -556,7 +556,7 @@ def foundation_contracts() -> schemas.FoundationContracts:
         },
         canonical_frontend_routes={
             "amo_setup": "/maintenance/{amoCode}/admin/amo-assets",
-            "workforce": "/maintenance/{amoCode}/rostering/settings?section=workforce",
+            "workforce": "/maintenance/{amoCode}/people",
             "rostering": "/maintenance/{amoCode}/rostering",
         },
     )

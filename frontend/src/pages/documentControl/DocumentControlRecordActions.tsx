@@ -105,7 +105,7 @@ export default function DocumentControlRecordActions({
 
   return (
     <div id="document-control-record-actions" className="dc-record-control-stack">
-      {activeView === "overview" ? <>
+      {activeView === "overview" ? <details className="dc-secondary-controls"><summary>Document settings & retention</summary>
         <DocumentControlRecordActionsBase detail={detail} onChanged={onChanged} activeView="overview" />
         <DocumentControlSection title="Retention & disposition" description="Govern retention periods, legal holds and independently approved disposition without deleting the controlled history that proves what happened.">
           <div className="dc-section__body"><DocumentControlRetentionActions detail={detail} tenant={tenant} onChanged={onChanged} /></div>
@@ -113,7 +113,7 @@ export default function DocumentControlRecordActions({
         <DocumentControlSection title="Audit evidence pack" description="Generate a server-built, integrity-identifiable package of this document's controlled lifecycle, evidence and retained source files.">
           <div className="dc-section__body"><DocumentEvidencePackAction detail={detail} tenant={tenant} /></div>
         </DocumentControlSection>
-      </> : null}
+      </details> : null}
 
       {activeView === "content" ? (
         <DocumentControlRecordActionsBase detail={detail} onChanged={onChanged} activeView="revisions" />
@@ -129,12 +129,14 @@ export default function DocumentControlRecordActions({
       </> : null}
 
       {activeView === "workflow" ? <>
-        <DocumentControlSection title="Revision workflow controls" description="Advance the authoritative technical, Quality, management and publication lifecycle only through server-validated decisions.">
+        <DocumentControlSection title="Revision workflow" description="Current stage and available actions.">
           <div className="dc-section__body"><DocumentControlLifecycleActions detail={detail} tenant={tenant} activeView="workflow" onChanged={onChanged} /></div>
         </DocumentControlSection>
-        <DocumentControlSection title="Authority controls" description="Create and update authority submissions as a stage of the revision lifecycle rather than a separate register hop.">
+        <details className="dc-secondary-controls" open={detail.workflows[0]?.state.includes("AUTHORITY") || undefined}><summary>Authority submissions</summary>
+        <DocumentControlSection title="Authority controls" description="Record submissions and retained authority evidence.">
           <div className="dc-section__body"><DocumentControlLifecycleActions detail={detail} tenant={tenant} activeView="authority" onChanged={onChanged} /></div>
         </DocumentControlSection>
+        </details>
       </> : null}
 
       {activeView === "distribution" ? <>

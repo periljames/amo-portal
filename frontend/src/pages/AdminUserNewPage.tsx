@@ -24,6 +24,7 @@ import { getTenantAccessFramework } from "../services/accessProfiles";
 import { Button, InlineAlert, PageHeader, Panel } from "../components/UI/Admin";
 import DepartmentLayout from "../components/Layout/DepartmentLayout";
 import "../styles/admin-user-management.css";
+import EmployeeAppointment from "./admin-users/EmployeeAppointment";
 
 type UrlParams = {
   amoCode?: string;
@@ -91,6 +92,8 @@ const AdminUserNewPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [appointmentDepartmentId, setAppointmentDepartmentId] = useState("");
+  const [initialAppointment, setInitialAppointment] = useState<AdminUserCreatePayload["initial_appointment"]>();
 
   const creatingPlatformSuperuser = form.role === "SUPERUSER";
   const platformRootAmo = useMemo(
@@ -307,7 +310,7 @@ const AdminUserNewPage: React.FC = () => {
     }
     setAccessProfileId((current) => {
       if (activeProfiles.some((profile) => profile.id === current)) return current;
-      return activeProfiles.find((profile) => profile.code === "GENERAL_USER")?.id || activeProfiles[0]?.id || "";
+      return activeProfiles.find((profile) => profile.code === "GENERAL_USER")?.id || "";
     });
   }, [activeProfiles, creatingPlatformSuperuser]);
 
@@ -404,6 +407,7 @@ const AdminUserNewPage: React.FC = () => {
         password: form.password,
         amo_id: isSuperuser && !creatingPlatformSuperuser ? selectedAmoId || undefined : undefined,
         department_id: creatingPlatformSuperuser ? undefined : selectedDepartmentId || undefined,
+        initial_appointment: !isSuperuser && !creatingPlatformSuperuser ? initialAppointment : undefined,
         // NOTE:
         // Do NOT force amo_id here. adminUsers.ts resolves it safely:
         // - SUPERUSER: can target selected/active AMO
@@ -412,8 +416,9 @@ const AdminUserNewPage: React.FC = () => {
 
       await createAdminUser(payload);
 
-      setSuccess("User created successfully.");
-      setTimeout(() => navigate(backTarget), 600);
+      setSuccess(initialAppointment ? "Employee and dated appointment created. Assign any required decision mandate in Authority and approvals." : "User created. Assign organisational appointments in Organisation before controlled decision work.");
+      if (isSuperuser) navigate(backTarget);
+      else navigate(`/maintenance/${encodeURIComponent(resolvedAmoCode)}/people/employment?gov_search=${encodeURIComponent(selectedStaffCode)}`);
     } catch (err: unknown) {
       console.error("Failed to create user", err);
       setError(portalErrorMessage(err, "Failed to create user. Please try again."));
@@ -458,7 +463,7 @@ const AdminUserNewPage: React.FC = () => {
       <div className="admin-users-workspace admin-user-create-page">
         <PageHeader
           title={pageTitle}
-          subtitle="Create an AMO user with the active tenant branding, access profile, and initial password policy already aligned."
+          subtitle="Add a person and their portal access."
           className="aum-brand-page-header admin-page-header--centered"
         />
 
@@ -540,7 +545,7 @@ const AdminUserNewPage: React.FC = () => {
               name="departmentId"
               value={selectedDepartmentId}
               onChange={(e) => setSelectedDepartmentId(e.target.value)}
-              disabled={submitting || departmentsLoading}
+              disabled={submitting || departmentsLoading || !!appointmentDepartmentId}
               required={activeDepartments.length > 0}
             >
               <option value="" disabled>
@@ -679,13 +684,19 @@ const AdminUserNewPage: React.FC = () => {
             </p>
           </div> : null}
 
+          {!isSuperuser && !creatingPlatformSuperuser && <EmployeeAppointment
+            value={initialAppointment} departmentId={selectedDepartmentId} disabled={submitting}
+            onChange={value => { setInitialAppointment(value); if (!value) setAppointmentDepartmentId(""); }}
+            onProfileResolved={(profileId, title) => { setAccessProfileId(profileId); setForm(current => ({ ...current, positionTitle: title })); }}
+            onDepartmentResolved={departmentId => { setAppointmentDepartmentId(departmentId); if (departmentId) setSelectedDepartmentId(departmentId); }}
+          />}
           {!creatingPlatformSuperuser ? <div className="form-row form-row--span-2">
             <div className="form-row__header"><label htmlFor="accessProfile">Tenant access profile</label><button type="button" className="admin-link-btn" onClick={() => navigate(`${backTarget}?tab=roles`)}>Manage profiles</button></div>
-            <select id="accessProfile" value={accessProfileId} onChange={(event) => setAccessProfileId(event.target.value)} disabled={submitting || accessFrameworkQuery.isPending} required>
+            <select id="accessProfile" value={accessProfileId} onChange={(event) => setAccessProfileId(event.target.value)} disabled={submitting || accessFrameworkQuery.isPending || !!initialAppointment?.position_id} required>
               <option value="">{accessFrameworkQuery.isPending ? "Loading profiles…" : "Select an access profile"}</option>
               {activeProfiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.is_regulated ? "KCAR 2025 · " : ""}{profile.display_name}</option>)}
             </select>
-            <p className="form-hint">{selectedAccessProfile?.description || "Profiles control module entry. Prescribed management appointments are assigned in Workforce; workflow decisions and personal certifying authorizations remain separate."}</p>
+            <p className="form-hint">{selectedAccessProfile?.description || "Access is filled from the selected position. Choose a profile when no position is assigned."}</p>
             {accessFrameworkQuery.isError ? <p className="form-hint">{portalErrorMessage(accessFrameworkQuery.error, "Access profiles could not be loaded.")}</p> : null}
             {!accessFrameworkQuery.isPending && !activeProfiles.length ? <InlineAlert tone="warning" title="Access framework required"><span>Open Access profiles and apply the AMO/MRO framework before creating tenant users.</span></InlineAlert> : null}
           </div> : null}
@@ -703,11 +714,10 @@ const AdminUserNewPage: React.FC = () => {
                 <small>Grants tenant-wide administration and module visibility immediately. It remains active until a platform superuser revokes it; regulated approvals and personal authorizations remain role-governed.</small>
               </span>
             </label>
-          ) : !creatingPlatformSuperuser ? (
-            <InlineAlert tone="info" title="Delegated tenant administration" className="form-row--span-2"><span>Temporary or task-specific administration is assigned through Administrator governance and requires the prescribed independent approvals.</span></InlineAlert>
           ) : null}
 
-          <div className="form-row">
+          <details className="form-row--span-2"><summary>Contact and display details</summary><div className="admin-form-grid">
+          {!initialAppointment?.position_id && <div className="form-row">
             <label htmlFor="positionTitle">Employment / display title</label>
             <input
               id="positionTitle"
@@ -718,8 +728,7 @@ const AdminUserNewPage: React.FC = () => {
               placeholder="Descriptive title from Workforce"
               disabled={submitting}
             />
-            <p className="form-hint">Changing this text never changes portal authority.</p>
-          </div>
+          </div>}
 
           <div className="form-row form-row--span-2">
             <label htmlFor="phone">Phone</label>
@@ -734,11 +743,13 @@ const AdminUserNewPage: React.FC = () => {
             />
           </div>
 
+          </div></details>
           <div className="form-row">
             <label htmlFor="password">Password</label>
             <input
               id="password"
               name="password"
+              autoComplete="new-password"
               type={showPassword ? "text" : "password"}
               value={form.password}
               onChange={handleChange}
@@ -752,6 +763,7 @@ const AdminUserNewPage: React.FC = () => {
             <input
               id="confirmPassword"
               name="confirmPassword"
+              autoComplete="new-password"
               type={showPassword ? "text" : "password"}
               value={form.confirmPassword}
               onChange={handleChange}

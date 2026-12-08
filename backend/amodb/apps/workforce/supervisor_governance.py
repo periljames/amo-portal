@@ -148,13 +148,14 @@ class OrganisationResolver:
 def organisation_snapshot(db, *, amo_id: str, on_date: date | None = None):
     """Batch-load one tenant; dated occupancy uses the tenant's local date.
 
-    Position and unit topology is current. Historical topology versioning is a
-    separate migration requirement; this API must not claim historical topology.
+    Past dates use retained topology revisions and dated occupancy. Missing
+    historical evidence fails explicitly rather than substituting today's tree.
     """
     day = on_date or hr_people_directory._today(db, amo_id=amo_id)
+    historical = day < hr_people_directory._today(db, amo_id=amo_id)
     users = db.query(account_models.User).options(lazyload("*")).filter(
         account_models.User.amo_id == amo_id,
-        account_models.User.is_active.is_(True),
+        or_(account_models.User.is_active.is_(True), historical),
         account_models.User.is_system_account.is_(False),
     ).all()
     positions = db.query(governance_models.WorkforcePosition).options(lazyload("*")).filter(
@@ -165,12 +166,37 @@ def organisation_snapshot(db, *, amo_id: str, on_date: date | None = None):
         governance_models.WorkforceOrgUnit.amo_id == amo_id,
         governance_models.WorkforceOrgUnit.is_active.is_(True),
     ).all()
+    if historical:
+        from datetime import datetime, time, timezone
+        from zoneinfo import ZoneInfo
+        from sqlalchemy import func
+        from fastapi import HTTPException
+        history = governance_models.WorkforceTopologyHistory
+        zone = db.query(account_models.AMO.time_zone).filter(account_models.AMO.id == amo_id).scalar() or "UTC"
+        cutoff = datetime.combine(day, time.max, tzinfo=ZoneInfo(zone)).astimezone(timezone.utc)
+        users = [user for user in users if user.created_at is not None and
+                 (user.created_at.replace(tzinfo=timezone.utc) if user.created_at.tzinfo is None
+                  else user.created_at) <= cutoff]
+        ranked = db.query(history.record.label("record"), history.entity_type.label("kind"),
+            func.row_number().over(partition_by=(history.entity_type, history.entity_id),
+                order_by=(history.effective_at.desc(), history.id.desc())).label("rank")
+        ).filter(history.amo_id == amo_id, history.effective_at <= cutoff).subquery()
+        records = db.query(ranked.c.record, ranked.c.kind).filter(ranked.c.rank == 1).all()
+        if not records:
+            raise HTTPException(409, detail={"error_code": "HISTORICAL_TOPOLOGY_UNAVAILABLE",
+                "message": "No retained organisational topology exists for this date"})
+        positions = [SimpleNamespace(**value) for value, kind in records
+                     if kind == "POSITION" and value.get("is_active")]
+        units = [SimpleNamespace(**value) for value, kind in records
+                 if kind == "UNIT" and value.get("is_active")]
     placement = governance_models.WorkforcePersonPlacement
     placements = db.query(placement).options(lazyload("*")).filter(
         placement.amo_id == amo_id, placement.effective_from <= day,
         or_(placement.effective_to.is_(None), placement.effective_to >= day),
     ).all()
-    return OrganisationResolver(users=users, positions=positions, units=units, placements=placements)
+    result = OrganisationResolver(users=users, positions=positions, units=units, placements=placements)
+    result.topology_basis = "HISTORICAL" if historical else "CURRENT"
+    return result
 
 
 def lock_organisation(db, *, amo_id: str):

@@ -82,3 +82,10 @@
     padding-inline: 0.8rem;
   }
 }
+
+.publication-ack-dialog { width:min(30rem,calc(100vw - 32px)); border:1px solid var(--border-color,#64748b); border-radius:14px; padding:24px; background:var(--surface,#fff); color:var(--text-primary,#172033); box-shadow:0 18px 70px #0005; }
+.publication-ack-dialog::backdrop { background:#0007; backdrop-filter:blur(3px); }
+.publication-ack-dialog h2 { margin:0 0 16px; font-size:1.15rem; }
+.publication-ack-dialog p { line-height:1.5; }
+.publication-ack-dialog > div { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-top:20px; }
+.publication-ack-dialog button { padding:9px 14px; border:1px solid var(--border-color,#94a3b8); border-radius:8px; background:var(--surface-muted,#e2e8f0); color:inherit; cursor:pointer; }

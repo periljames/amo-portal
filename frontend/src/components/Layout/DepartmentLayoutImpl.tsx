@@ -1,3 +1,5 @@
+import "../../pages/my-work/staff-work.css";
+import { useWorkforcePermissions } from "../../hooks/useWorkforcePermissions";
 import React, {
   useCallback,
   useEffect,
@@ -8,7 +10,7 @@ import React, {
   Suspense,
 } from "react";
 import PortalUpdateMenuItem from "../feedback/PortalUpdateMenuItem";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import PortalErrorBoundary from "../feedback/PortalErrorBoundary";
 import "../../styles/qms-workspace-usability.css";
 import "../../styles/qms-mobile.css";
@@ -77,7 +79,7 @@ import { BrandLogo } from "../Brand/BrandLogo";
 import { BrandProvider } from "../Brand/BrandProvider";
 import LiveStatusIndicator from "../realtime/LiveStatusIndicator";
 import { MessagingHeaderLaunchers } from "../messaging/MessagingHub";
-import { getPortalApps } from "../../app/portalApps";
+import { currentPortalApp, getPortalApps } from "../../app/portalApps";
 const PortalAppSelector = lazy(() => import("./PortalAppSelector"));
 
 type Props = {
@@ -401,22 +403,30 @@ const DepartmentLayoutImpl: React.FC<Props> = ({
     return () => media.removeEventListener("change", update);
   }, []);
 
+  const workforcePermissions = useWorkforcePermissions();
+  const workforceCanView = Boolean(workforcePermissions.isSuccess && workforcePermissions.data.permissions.includes("workforce.view_sensitive"));
   const navigation = useMemo(
     () => buildPortalNavigation({
       amoCode,
       user: currentUser,
       contextDepartment: activeDepartment,
       activeDepartment,
+      pathname: location.pathname,
       adminModeActive: Boolean(adminProfile?.active),
+      workforceCanView,
     }),
-    [activeDepartment, adminProfile?.active, amoCode, currentUser],
+    [activeDepartment, adminProfile, amoCode, currentUser, location.pathname, workforceCanView],
   );
-  const apps = getPortalApps({amoCode,user:currentUser,contextDepartment:activeDepartment,adminModeActive:Boolean(adminProfile?.active)});
+  const apps = getPortalApps({amoCode,workforceCanView,user:currentUser,contextDepartment:activeDepartment,adminModeActive:Boolean(adminProfile?.active)});
+  const activeApp = currentPortalApp(apps, location.pathname);
   const openApps = () => { setDrawerOpen(false); setProfileOpen(false); setAppsOpen(true); };
   const closeApps = () => {setAppsOpen(false);requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.tenant-shell__topbar button[aria-label="Switch app"]')?.focus({preventScroll:true}));};
   const leaves = useMemo(() => leafItems(navigation), [navigation]);
-  const homePath = navigation[0]?.items.find((item) => item.id === "home")?.path || `/maintenance/${encodeURIComponent(amoCode)}`;
-  const assignedWorkPath = leaves.find((item) => item.path.includes("/inbox/"))?.path || homePath;
+  const homePath = activeApp?.path || navigation[0]?.items.find((item) => item.id === "home")?.path || `/maintenance/${encodeURIComponent(amoCode)}`;
+  const personalWorkRoot = `/maintenance/${encodeURIComponent(amoCode)}/my-work`;
+  const assignedWorkPath = personalWorkRoot;
+  const canOverseeWork = (workforcePermissions.data?.permissions || []).some(p => ["roster.view_department", "roster.view_all"].includes(p));
+  const canReviewLeave = (workforcePermissions.data?.permissions || []).some(p => ["leave.review", "leave.approve", "leave.manage_balances"].includes(p));
 
   const searchResults = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -613,22 +623,24 @@ const DepartmentLayoutImpl: React.FC<Props> = ({
   }, [activeDepartment, pinned, sidebarWidth]);
 
   const toggleAdminProfile = useCallback(async () => {
-    if (!adminProfile?.eligible || adminProfileBusy) return;
+    if ((!adminProfile?.eligible && !standingAdmin) || adminProfileBusy) return;
     setAdminProfileBusy(true);
     setAdminProfileError(null);
     try {
-      const next = adminProfile.active
+      const next = adminProfile?.active
         ? await deactivateAdminProfile(amoCode)
         : await activateAdminProfile(amoCode, adminViewPeriod);
       setAdminProfile(next);
       setProfileOpen(false);
-      navigate(next.active ? `/maintenance/${encodeURIComponent(amoCode)}/admin/overview` : homePath);
+      // Reload the authenticated projection and mounted query state across this
+      // authority boundary; no prior officer/manager capability cache survives.
+      window.location.assign(next.active ? `/maintenance/${encodeURIComponent(amoCode)}/admin/overview` : homePath);
     } catch (error) {
       setAdminProfileError(error instanceof Error ? error.message : "Admin profile could not be changed.");
     } finally {
       setAdminProfileBusy(false);
     }
-  }, [adminProfile, adminProfileBusy, adminViewPeriod, amoCode, homePath, navigate]);
+  }, [adminProfile, adminProfileBusy, adminViewPeriod, amoCode, homePath, standingAdmin]);
 
   const handleSignOut = useCallback(() => {
     endSession("manual");
@@ -665,7 +677,7 @@ const DepartmentLayoutImpl: React.FC<Props> = ({
                   <BrandLogo size={30} />
                   <span>
                     <strong>{brand.name || amoCode.toUpperCase()}</strong>
-                    <small>{activeDepartment === "quality" ? "QMS App" : "AMO Portal"}</small>
+                    <small>{activeApp ? `${activeApp.name} App` : "AMO Portal"}</small>
                   </span>
                 </button>
                 <div className="tenant-shell__sidebar-actions">
@@ -716,7 +728,7 @@ const DepartmentLayoutImpl: React.FC<Props> = ({
                   </button>
                   <button className="tenant-shell__compact-brand" type="button" onClick={() => navigate(homePath)} aria-label="Open department home"><BrandLogo size={22} /></button>
                   <div className="tenant-shell__context">
-                    <strong>{labelForDepartment(activeDepartment)}</strong>
+                    <strong>{activeApp?.name || labelForDepartment(activeDepartment)}</strong>
                     <span>{brand.name || amoCode.toUpperCase()}</span>
                   </div>
                   {adminProfile?.active ? <span className="tenant-shell__admin-chip"><Sparkles size={13} /> Admin View active</span> : null}
@@ -749,7 +761,7 @@ const DepartmentLayoutImpl: React.FC<Props> = ({
                               <select aria-label="Admin View duration" value={adminViewPeriod} onChange={event => setAdminViewPeriod(event.target.value as AdminViewPeriod)} disabled={adminProfileBusy}>
                                 <option value="FOUR_HOURS">4 hours (default)</option><option value="UNTIL_MIDNIGHT">Until midnight (AMO time)</option><option value="TWENTY_FOUR_HOURS">24 hours</option><option value="ONE_WEEK">1 week</option>
                               </select></label> : <p>Active until {adminProfile.expires_at ? new Date(adminProfile.expires_at).toLocaleString() : "session expiry"}</p>}
-                          <button type="button" role="menuitem" onClick={() => void toggleAdminProfile()} disabled={adminProfileBusy || !adminProfile?.eligible}>
+                          <button type="button" role="menuitem" onClick={() => void toggleAdminProfile()} disabled={adminProfileBusy || (!adminProfile?.eligible && !standingAdmin)}>
                             {adminProfile?.active ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
                             {adminProfileBusy ? "Updating Admin View…" : adminProfile?.active ? "Turn off Admin View" : "Activate Admin View"}
                           </button>
@@ -807,6 +819,13 @@ const DepartmentLayoutImpl: React.FC<Props> = ({
 
               <main className="tenant-shell__main">
                 {showPollingErrorBanner ? <div className="tenant-shell__status-banner" role="status">Live data is temporarily delayed. Cached tenant data remains visible.</div> : null}
+                <nav className="tenant-shell__daily-actions" aria-label="Everyday actions">
+                  <Link to={personalWorkRoot}>My work</Link>
+                  <Link to={`${personalWorkRoot}/leave`}>Request leave</Link>
+                  <Link to={`${personalWorkRoot}/duty`}>My duty &amp; time</Link>
+                  {canOverseeWork ? <Link to={`${personalWorkRoot}/team`}>Team work</Link> : null}
+                  {canReviewLeave ? <Link to={`${personalWorkRoot}/approvals`}>Leave approvals</Link> : null}
+                </nav>
                 <div className="tenant-shell__content">
                   <PortalErrorBoundary key={location.pathname} inline title="This workspace is unavailable">
                     {children}
@@ -823,3 +842,4 @@ const DepartmentLayoutImpl: React.FC<Props> = ({
 };
 
 export default DepartmentLayoutImpl;
+

@@ -103,7 +103,12 @@ export default function DocumentControlRecordPage() {
   const [governanceError, setGovernanceError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const activeView = activeTabFromParams(searchParams);
+  const canControl = Boolean(detail?.capabilities.control);
+  const canReview = Boolean(detail?.workflows.some(item => item.allowed_actions?.length));
+  const requestedView = activeTabFromParams(searchParams);
+  const availableTabs = canControl ? TABS : canReview ? TABS.filter(([id]) => ["workflow", "content", "history"].includes(id)) : [];
+  const activeView: DocumentWorkspaceView = canControl ? !searchParams.has("tab") && detail?.workflows.length ? "workflow" : requestedView
+    : canReview ? availableTabs.some(([id]) => id === requestedView) ? requestedView : "workflow" : "content";
   const requestedWorkflowId = searchParams.get("workflow");
 
   const load = useCallback(async () => {
@@ -139,7 +144,6 @@ export default function DocumentControlRecordPage() {
 
   const document = detail?.document;
   const workflow = useMemo<DocumentWorkflow | null>(() => detail?.workflows[0] || null, [detail?.workflows]);
-  const canControl = Boolean(detail?.capabilities.control);
   const canPreviewWorkflowRevision = Boolean(
     canControl || workflow?.allowed_actions?.length,
   );
@@ -148,7 +152,7 @@ export default function DocumentControlRecordPage() {
     const next = new URLSearchParams(searchParams);
     next.delete("view");
     next.delete("governance");
-    if (tab === "overview") next.delete("tab"); else next.set("tab", tab);
+    next.set("tab", tab);
     setSearchParams(next);
   };
 
@@ -164,17 +168,18 @@ export default function DocumentControlRecordPage() {
   return (
     <DocumentControlShell
       title={document?.title || "Document workspace"}
-      eyebrow={document?.code || "DOCUMENT CONTROL"}
-      subtitle={document ? `${currentRevisionLabel(detail!)} · ${controlStatus(detail!)} · ${document.profile.owner_department}` : "Controlled document lifecycle workspace"}
+      eyebrow={document ? `${document.code} · ${detail?.capabilities.admin_all ? "Admin workspace" : canControl ? "Document control workspace" : canReview ? "Assigned review" : "Document reader"}` : "DOCUMENT CONTROL"}
+      subtitle={document ? !canControl && !canReview ? document.read_target.kind === "PUBLISHED" ? "Current issued document" : "No issued copy available" : `${currentRevisionLabel(detail!)} · ${controlStatus(detail!)} · ${document.profile.owner_department}` : "Controlled document lifecycle workspace"}
       canControl={canControl}
+      canConfigure={Boolean(detail?.capabilities.configure)}
+      assistantRevisionId={canControl || canReview ? workflow?.revision_id || document?.read_target.revision_id : document?.read_target.revision_id}
       actions={document && detail ? <>
         <button type="button" className="dc-button" onClick={() => navigate(`${basePath}/library`)}>Back to library</button>
-        <DocumentControlRecordActions detail={detail} onChanged={() => void load()} compact activeView={activeView} />
         <button
           type="button"
           className="dc-button dc-button--primary"
           disabled={
-            activeView === "workflow" && canPreviewWorkflowRevision
+            !canControl && !canReview && document.read_target.kind !== "PUBLISHED" ? true : activeView === "workflow" && canPreviewWorkflowRevision
               ? !workflow?.revision_id
               : !document.read_target.revision_id
           }
@@ -184,13 +189,14 @@ export default function DocumentControlRecordPage() {
           {activeView === "workflow" && canPreviewWorkflowRevision ? "Preview review revision" : "Read current"}
         </button>
       </> : undefined}
+      secondaryActions={document && detail && (canControl || canReview) ? <DocumentControlRecordActions detail={detail} onChanged={() => void load()} compact activeView={activeView} /> : undefined}
     >
       {loading ? <DocumentControlLoading label="Loading unified document workspace…" /> : null}
       {error ? <DocumentControlError message={error} retry={() => void load()} /> : null}
       {!loading && !error && detail && document ? <div className="dms-document" data-testid="document-workspace">
         {document.read_target.kind === "UNCONTROLLED" ? <div className="dc-callout dc-callout--warning"><AlertTriangle size={18} /><div><strong>DRAFT — not yet issued.</strong> {workflow ? "The approval workflow is active." : "The document is registered; start its review workflow below."} Draft views, downloads and printouts are not approved for operational use until publication.</div></div> : null}
 
-        <section className="dms-document__identity">
+        {canControl && activeView === "overview" && <section className="dms-document__identity">
           <div className="dms-document__identity-main">
             <span className="dms-document__code">{document.code}</span>
             <div><h2>{document.title}</h2><p>{document.manual_type} · {document.profile.document_class.replaceAll("_", " ")}</p></div>
@@ -201,10 +207,10 @@ export default function DocumentControlRecordPage() {
             <div><small>Status</small><DocumentControlStatus status={controlStatus(detail)} kind={document.read_target.kind === "PUBLISHED" ? "success" : "warning"} /></div>
             <div><small>Workflow</small><DocumentControlStatus status={workflow?.state || "No active workflow"} kind={statusKind(workflow?.state)} /></div>
           </div>
-        </section>
+        </section>}
 
-        <nav className="dms-document__tabs" aria-label="Document workspace">
-          {TABS.map(([id, label, Icon]) => {
+        {availableTabs.length > 0 && <nav className="dms-document__tabs" aria-label="Document workspace">
+          {availableTabs.filter(([id]) => !canControl || ["overview", "content", "workflow", "distribution"].includes(id)).map(([id, label, Icon]) => {
             const count = id === "content" ? detail.revisions.length
               : id === "changes" ? detail.changes.length + detail.temporary_revisions.length
               : id === "workflow" ? detail.workflows.length + detail.authority_submissions.length
@@ -215,12 +221,14 @@ export default function DocumentControlRecordPage() {
               : null;
             return <button type="button" key={id} className={activeView === id ? "active" : ""} aria-current={activeView === id ? "page" : undefined} onClick={() => selectTab(id)}><Icon size={14} /><span>{label}</span>{count !== null && count > 0 ? <small>{count}</small> : null}</button>;
           })}
-        </nav>
+          {canControl && <select aria-label="More document sections" value={["changes", "compliance", "relationships", "history"].includes(activeView) ? activeView : ""} onChange={event => { if (event.target.value) selectTab(event.target.value as DocumentWorkspaceView); }}><option value="">More</option>{TABS.filter(([id]) => ["changes", "compliance", "relationships", "history"].includes(id)).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>}
+        </nav>}
 
-        {activeView === "overview" ? <OverviewView detail={detail} onOpenResponsibilities={() => navigate(`${basePath}/library/${document.id}?governance=assignments`)} /> : null}
-        {activeView === "content" ? <ContentView detail={detail} readerBasePath={readerBasePath} /> : null}
+        {!canControl && !canReview ? <DocumentControlSection title="Issued document" description="Read the current issue using the action above."><div className="dc-section__body"><p>{document.read_target.kind === "PUBLISHED" ? "Current controlled issue available." : "No issued copy is available for operational use."}</p><p>{document.profile.owner_department}</p></div></DocumentControlSection> : null}
+        {canControl && activeView === "overview" ? <OverviewView detail={detail} onOpenResponsibilities={() => navigate(`${basePath}/library/${document.id}?governance=assignments`)} /> : null}
+        {(canControl || canReview) && activeView === "content" ? <ContentView detail={detail} readerBasePath={readerBasePath} /> : null}
         {activeView === "changes" ? <ChangesView detail={detail} /> : null}
-        {activeView === "workflow" ? <WorkflowView detail={detail} /> : null}
+        {(canControl || canReview) && activeView === "workflow" ? <details className="dc-secondary-controls"><summary>Workflow history & readiness</summary><WorkflowView detail={detail} /></details> : null}
         {activeView === "distribution" ? <DistributionView detail={detail} /> : null}
         {activeView === "compliance" ? <ComplianceView detail={detail} regulationLinks={regulationLinks} /> : null}
         {activeView === "relationships" ? <RelationshipsView detail={detail} governance={governance} loading={governanceLoading} error={governanceError} onRetry={() => { setGovernance(null); setGovernanceError(""); }} onOpenGovernance={() => navigate(`${basePath}/library/${document.id}?governance=assignments`)} /> : null}

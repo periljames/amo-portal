@@ -40,6 +40,17 @@ class TenantContext:
     support_session_id: str | None = None
     support_access_level: str | None = None
     admin_authority: bool = False
+    admin_view: bool = False
+    admin_session_id: str | None = None
+
+    @classmethod
+    def from_authenticated_user(cls, user, *, amo_id: str, amo_code: str = ""):
+        elevated = tenant_member(user, amo_id) and bool(getattr(user, "_admin_profile_elevated", False))
+        return cls(amo_code=amo_code, amo_id=str(amo_id), user_id=str(user.id),
+                   is_superuser=bool(getattr(user, "is_superuser", False)),
+                   admin_authority=is_tenant_admin(user, amo_id), admin_view=elevated,
+                   admin_session_id=str(getattr(user, "auth_session_id", None)
+                                        or getattr(user, "_auth_session_id", "")) if elevated else None)
 
 
 _READ_ONLY_SUPPORT_PERMISSIONS = {
@@ -87,7 +98,7 @@ def _support_level_allows(level: str | None, permission: str) -> bool:
 
 def _has_capability_permission(
     db: Session, *, amo_id: str, user_id: str, permission: str,
-    department_id: str | None = None,
+    department_id: str | None = None, admin_view: bool = False,
 ) -> bool:
     """Use the canonical access evaluator on every database, without role fallback."""
     try:
@@ -99,6 +110,7 @@ def _has_capability_permission(
         ).first()
         if user is None:
             return False
+        setattr(user, "_admin_profile_elevated", admin_view)
         return access_control.evaluate_capability(
             db, user=user, capability_code=permission, department_id=department_id,
         ).allowed
@@ -213,7 +225,12 @@ def _resolve_tenant_context_impl(*, amo_code: str, current_user: account_models.
 
     _assert_quality_module_available(db, amo_id=str(amo.id))
     set_postgres_tenant_context(db, amo_id=str(amo.id), user_id=str(current_user.id))
-    return TenantContext(amo_code=amo_code, amo_id=str(amo.id), user_id=str(current_user.id), is_superuser=False, admin_authority=is_tenant_admin(current_user, amo.id))
+    admin_view = bool(getattr(current_user, "_admin_profile_elevated", False))
+    db.info["quality_admin_view"] = admin_view
+    return TenantContext(amo_code=amo_code, amo_id=str(amo.id), user_id=str(current_user.id), is_superuser=False,
+                         admin_authority=is_tenant_admin(current_user, amo.id), admin_view=admin_view,
+                         admin_session_id=str(getattr(current_user, "auth_session_id", None)
+                                              or getattr(current_user, "_auth_session_id", "")) if admin_view else None)
 
 
 def resolve_tenant_context(
@@ -229,7 +246,11 @@ def write_tenant_context(
     current_user: account_models.User = Depends(get_current_active_user),
     db: Session = Depends(get_write_db),
 ) -> TenantContext:
-    return _resolve_tenant_context_impl(amo_code=amo_code, current_user=current_user, db=db)
+    ctx = _resolve_tenant_context_impl(amo_code=amo_code, current_user=current_user, db=db)
+    if not ctx.is_superuser:
+        from ..workforce.supervisor_governance import lock_organisation
+        lock_organisation(db, amo_id=ctx.amo_id)
+    return ctx
 
 
 def require_quality_permission(permission: str) -> Callable[[TenantContext, account_models.User, Session], TenantContext]:
@@ -277,14 +298,14 @@ def _enforce_quality_permission(
 def has_quality_permission(
     db: Session, ctx: TenantContext, permission: str, *, department_id: str | None = None,
 ) -> bool:
-    """Evaluate effective scoped grants, never an administrative approval overlay."""
+    """Evaluate effective grants and the authenticated timed Admin View."""
     if ctx.is_superuser:
         if permission in access_control.PROTECTED_DECISION_CAPABILITIES:
             return False
         return _support_level_allows(ctx.support_access_level, permission)
     return _has_capability_permission(
         db, amo_id=ctx.amo_id, user_id=ctx.user_id,
-        permission=permission, department_id=department_id,
+        permission=permission, department_id=department_id, admin_view=ctx.admin_view,
     )
 
 

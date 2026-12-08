@@ -190,6 +190,13 @@ class UserBase(BaseModel):
     licence_expires_on: Optional[date] = None
 
 
+class InitialWorkforceAppointment(BaseModel):
+    org_unit_id: str = Field(min_length=1, max_length=36)
+    position_id: str = Field(min_length=1, max_length=36)
+    effective_from: date
+    base_station_id: Optional[str] = None
+
+
 class UserCreate(UserBase):
     amo_id: str
     department_id: Optional[str] = None
@@ -198,6 +205,7 @@ class UserCreate(UserBase):
     is_auditor: Optional[bool] = None
     is_amo_admin: bool = False
     access_profile_id: Optional[str] = None
+    initial_appointment: Optional[InitialWorkforceAppointment] = None
 
 
 class UserUpdate(BaseModel):
@@ -298,6 +306,7 @@ class AccessModuleRead(BaseModel):
 
 
 class TenantAccessProfileRead(BaseModel):
+    capability_codes: list[str] = Field(default_factory=list)
     id: str
     amo_id: str
     code: str
@@ -346,6 +355,7 @@ class TenantAccessProfileUpdate(BaseModel):
 
 
 class TenantAccessFrameworkRead(BaseModel):
+    missing_standard_role_count: int = 0
     source: str = "KCAR 2025 / Legal Notice No. 20 and tenant organization framework"
     modules: list[AccessModuleRead] = Field(default_factory=list)
     profiles: list[TenantAccessProfileRead] = Field(default_factory=list)
@@ -1244,8 +1254,6 @@ class BulkUserActionRequest(BaseModel):
         "assign_access_profile",
         "add_group",
         "remove_group",
-        "schedule_leave",
-        "return_from_leave",
         "delete",
     ]
     department_id: Optional[str] = None
@@ -1263,34 +1271,6 @@ class BulkUserActionResult(BaseModel):
     affected_user_ids: List[str] = Field(default_factory=list)
     detail: str
 
-
-class UserEmploymentActionRequest(BaseModel):
-    action: Literal[
-        "new_hire",
-        "promote",
-        "demote",
-        "transfer",
-        "resign",
-        "reinstate",
-        "reemploy",
-        "schedule_leave",
-        "return_from_leave",
-    ]
-    role: Optional[AccountRole] = None
-    department_id: Optional[str] = None
-    position_title: Optional[str] = None
-    note: Optional[str] = None
-    effective_from: Optional[datetime] = None
-    effective_to: Optional[datetime] = None
-    employment_status: Optional[str] = None
-
-
-class UserEmploymentActionResult(BaseModel):
-    user_id: str
-    action: str
-    effective_at: datetime
-    status: str
-    note: Optional[str] = None
 
 
 class AdminUserWorkspaceRead(BaseModel):

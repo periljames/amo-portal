@@ -19,6 +19,8 @@ if os.getenv("AMODB_SKIP_MODEL_IMPORTS") != "1":
     from .apps.training import models as training_models  # noqa: F401
     from .apps.integrations import models as integrations_models  # noqa: F401
     from .apps.notifications import models as notifications_models  # noqa: F401
+    from .apps.accounts import authority_models  # noqa: F401
+    from .apps.workflow import models as workflow_models  # noqa: F401
     from .apps.ai import models as ai_models  # noqa: F401
 
     __all__ = [

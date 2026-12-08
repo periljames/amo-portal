@@ -202,7 +202,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const ordered = variant === "error"
         ? [nextToast, ...deduplicated]
         : [...deduplicated, nextToast];
-      return ordered.slice(0, 5);
+      return ordered.slice(0, 1);
     });
     if (nextToast.sound !== false) notificationPreferences.playNotificationCue(variant);
     return id;

@@ -7,7 +7,8 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy import or_
+from sqlalchemy.orm import Session, lazyload
 
 from ...database import get_db
 from ...security import get_current_active_user
@@ -70,14 +71,65 @@ def current_permissions(
     return schemas.CurrentPermissionsRead(user_id=current_user.id, permissions=permissions.permissions_for_user(db, user=current_user))
 
 
+MANAGER_DELEGABLE = {"leave.review", "overtime.approve", "timesheet.approve", "attendance.manage", "roster.view_department", "roster.edit", "roster.allocate_work"}
+
+
+def _access_administrator(db, actor):
+    if permissions.has_permission(db,user=actor,permission=permissions.PermissionCode.WORKFORCE_MANAGE_CONTRACTS):return True
+    _permission(db,actor,permissions.PermissionCode.WORKFORCE_MANAGE_PERMISSIONS,department_id=actor.department_id)
+    if not actor.department_id:raise HTTPException(403,"Assign a department before delegating team permissions")
+    return False
+
+
+def _guard_team_grant(db, actor, payload, *, check_period=True):
+    if _access_administrator(db,actor):return
+    try:target=services._require_user(db,amo_id=_amo(actor),user_id=payload.user_id)
+    except ValueError as exc:raise HTTPException(404,"Employee not found in this tenant") from exc
+    if target.id==actor.id or target.department_id!=actor.department_id or payload.department_id!=actor.department_id:
+        raise HTTPException(403,"Manage permissions only for other employees in your department")
+    if payload.permission_code not in MANAGER_DELEGABLE or not permissions.has_permission(db,user=actor,permission=payload.permission_code,department_id=payload.department_id,base_station_id=payload.base_station_id):
+        raise HTTPException(403,"You cannot delegate this permission")
+    if check_period:
+        if payload.effective_to is None:raise HTTPException(422,"Set an expiry for delegated team access")
+        if payload.effective_to < date.today() or (payload.effective_from and payload.effective_from < date.today()):raise HTTPException(422,"Delegated access cannot be backdated")
+        for code in [permissions.PermissionCode.WORKFORCE_MANAGE_PERMISSIONS.value,payload.permission_code]:
+            if permissions._default_scope_allows(db,user=actor,permission_code=code,department_id=payload.department_id,base_station_id=payload.base_station_id):continue
+            sources=[row for row in permissions._active_grants(db,amo_id=_amo(actor),user_id=actor.id,permission_code=code,department_id=payload.department_id,base_station_id=payload.base_station_id) if row.effect==models.PermissionEffect.GRANT]
+            if not sources or (all(row.effective_to for row in sources) and payload.effective_to>max(row.effective_to for row in sources)):
+                raise HTTPException(403,"Delegated access must expire within your own permission period")
+
+
+@router.get("/permissions/catalogue")
+def permission_catalogue(db: Session = Depends(get_db), current_user: account_models.User = Depends(get_current_active_user)):
+    broad=_access_administrator(db,current_user)
+    departments=db.query(account_models.Department).filter(account_models.Department.amo_id==_amo(current_user))
+    if not broad:departments=departments.filter(account_models.Department.id==current_user.department_id)
+    codes=permissions.ALL_PERMISSIONS if broad else {code for code in MANAGER_DELEGABLE if permissions.has_permission(db,user=current_user,permission=code,department_id=current_user.department_id)}
+    bases=db.query(services.foundation_models.BaseStation).filter(services.foundation_models.BaseStation.amo_id==_amo(current_user),services.foundation_models.BaseStation.is_active.is_(True)).all()
+    return {"permissions": sorted(codes), "tenant_wide":broad,"departments":[{"id":row.id,"name":row.name} for row in departments.all()],"bases":[{"id":row.id,"name":row.name} for row in bases]}
+
+
+@router.get("/permission-recipients")
+def permission_recipients(search:str=Query("",max_length=100),db:Session=Depends(get_db),current_user:account_models.User=Depends(get_current_active_user)):
+    broad=_access_administrator(db,current_user)
+    people=db.query(account_models.User).filter(account_models.User.amo_id==_amo(current_user),account_models.User.is_active.is_(True),account_models.User.is_system_account.is_(False))
+    if not broad:people=people.filter(account_models.User.department_id==current_user.department_id,account_models.User.id!=current_user.id)
+    if search.strip():people=people.filter(account_models.User.full_name.ilike("%"+search.strip()+"%"))
+    return [{"id":row.id,"name":row.full_name} for row in people.order_by(account_models.User.full_name).limit(100)]
+
+
 @router.get("/permission-grants", response_model=list[schemas.PermissionGrantRead])
 def permission_grants(
     user_id: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
     current_user: account_models.User = Depends(get_current_active_user),
 ):
-    _permission(db, current_user, permissions.PermissionCode.WORKFORCE_MANAGE_CONTRACTS)
-    return services.list_permission_grants(db, amo_id=_amo(current_user), user_id=user_id)
+    broad=_access_administrator(db,current_user)
+    rows=services.list_permission_grants(db, amo_id=_amo(current_user), user_id=user_id)
+    if not broad:
+        ids={r[0] for r in db.query(account_models.User.id).filter(account_models.User.amo_id==_amo(current_user),account_models.User.department_id==current_user.department_id)}
+        rows=[r for r in rows if r.department_id==current_user.department_id and r.user_id in ids and r.permission_code in MANAGER_DELEGABLE]
+    return rows
 
 
 @router.post("/permission-grants", response_model=schemas.PermissionGrantRead, status_code=status.HTTP_201_CREATED)
@@ -86,7 +138,7 @@ def create_permission_grant(
     db: Session = Depends(get_db),
     current_user: account_models.User = Depends(get_current_active_user),
 ):
-    _permission(db, current_user, permissions.PermissionCode.WORKFORCE_MANAGE_CONTRACTS)
+    _guard_team_grant(db,current_user,payload)
     try:
         row = services.create_permission_grant(db, amo_id=_amo(current_user), actor_user_id=current_user.id, payload=payload)
         return _commit(db, row)
@@ -101,10 +153,13 @@ def delete_permission_grant(
     db: Session = Depends(get_db),
     current_user: account_models.User = Depends(get_current_active_user),
 ):
-    _permission(db, current_user, permissions.PermissionCode.WORKFORCE_MANAGE_CONTRACTS)
+    broad=_access_administrator(db,current_user)
     row = db.query(models.WorkforcePermissionGrant).filter(models.WorkforcePermissionGrant.amo_id == _amo(current_user), models.WorkforcePermissionGrant.id == grant_id).first()
     if not row:
         raise _error("Permission grant not found", error_code="WORKFORCE_PERMISSION_GRANT_NOT_FOUND", status_code=404)
+    if not broad:
+        _guard_team_grant(db,current_user,row,check_period=False)
+        if row.granted_by_user_id!=current_user.id:raise HTTPException(403,"Only an administrator can remove another person's permission override")
     services.delete_permission_grant(db, row=row, actor_user_id=current_user.id)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -432,6 +487,64 @@ def list_leave_balances(
     return services.list_balances(db, amo_id=_amo(current_user), user_id=user_id, leave_year=leave_year)
 
 
+@router.post("/leave-balances/initialize")
+def initialize_leave_balances(payload: schemas.InitializeLeaveBalances, db: Session = Depends(get_db), current_user: account_models.User = Depends(get_current_active_user)):
+    from .leave_entitlements import initialize_balances
+    manages = permissions.has_permission(db, user=current_user, permission=permissions.PermissionCode.LEAVE_MANAGE_BALANCES)
+    if not manages:
+        _permission(db, current_user, permissions.PermissionCode.LEAVE_REQUEST)
+        if payload.user_id != current_user.id or payload.carry_forward:
+            raise _error("Employees may initialize only their own annual entitlement; HR decides carry-forward", error_code="LEAVE_INITIALIZE_DENIED", status_code=403)
+        amo = db.query(account_models.AMO).filter(account_models.AMO.id == _amo(current_user)).first()
+        current_year = datetime.now(services.calculations.get_zone(getattr(amo, "time_zone", None) or "UTC")).year
+        if payload.leave_year != current_year:
+            raise _error("HR must initialize other leave years", error_code="LEAVE_INITIALIZE_DENIED", status_code=403)
+    try:
+        result = initialize_balances(db, amo_id=_amo(current_user), actor_user_id=current_user.id, payload=payload)
+        if not payload.preview:
+            db.commit()
+        return result
+    except ValueError as exc:
+        db.rollback()
+        raise _error(str(exc), error_code="LEAVE_INITIALIZE_INVALID") from exc
+
+
+@router.get("/leave-balance-employees")
+def leave_balance_employees(q: str = Query("", max_length=80), db: Session = Depends(get_db), current_user: account_models.User = Depends(get_current_active_user)):
+    _permission(db, current_user, permissions.PermissionCode.LEAVE_MANAGE_BALANCES)
+    query = db.query(account_models.User).filter(account_models.User.amo_id == _amo(current_user), account_models.User.is_active.is_(True))
+    if q.strip():
+        pattern = "%" + q.strip() + "%"
+        query = query.filter(or_(account_models.User.full_name.ilike(pattern), account_models.User.staff_code.ilike(pattern)))
+    return [{"id": u.id, "name": u.full_name, "staff_code": u.staff_code} for u in query.order_by(account_models.User.full_name, account_models.User.id).limit(25).all()]
+
+
+@router.post("/leave-balances", response_model=schemas.LeaveBalanceRead, status_code=201)
+def create_leave_balance(payload: schemas.LeaveBalanceCreate, db: Session = Depends(get_db), current_user: account_models.User = Depends(get_current_active_user)):
+    _permission(db, current_user, permissions.PermissionCode.LEAVE_MANAGE_BALANCES)
+    try:
+        user = db.query(account_models.User).options(lazyload("*")).filter(account_models.User.id == payload.user_id, account_models.User.amo_id == _amo(current_user), account_models.User.is_active.is_(True)).with_for_update(of=account_models.User).first()
+        kind = db.query(models.LeaveType).filter(models.LeaveType.id == payload.leave_type_id, models.LeaveType.amo_id == _amo(current_user), models.LeaveType.is_active.is_(True)).first()
+        if not user or not kind:
+            raise ValueError("Choose an active employee and leave type in this organisation")
+        row = db.query(models.EmployeeLeaveBalance).options(lazyload("*")).filter_by(amo_id=_amo(current_user), user_id=user.id, leave_type_id=kind.id, leave_year=payload.leave_year).with_for_update(of=models.EmployeeLeaveBalance).first()
+        if row:
+            raise _error("A balance already exists for this employee, type and year. Edit that balance instead.", error_code="LEAVE_BALANCE_EXISTS", status_code=409)
+        from datetime import date
+        on_date = date.today() if date.today().year == payload.leave_year else date(payload.leave_year, 1, 1)
+        contract = services.active_contract_for_user(db, amo_id=_amo(current_user), user_id=user.id, on_date=on_date)
+        policy = schemas.LeaveEntitlementPolicy.model_validate(kind.entitlement_policy_json or {})
+        daily = getattr(contract, "standard_daily_minutes", None) or policy.default_day_minutes
+        row = models.EmployeeLeaveBalance(amo_id=_amo(current_user), user_id=user.id, leave_type_id=kind.id, leave_year=payload.leave_year, policy_snapshot_json={"day_minutes":daily,"manual_allocation":True})
+        db.add(row); db.flush()
+        services.update_balance(db, row=row, actor_user_id=current_user.id, payload=schemas.LeaveBalanceUpdate(allocated_minutes=payload.allocated_minutes, carried_minutes=payload.carried_minutes, adjustment_minutes=payload.adjustment_minutes))
+        _commit(db, row)
+        return services.serialize_balance(row)
+    except ValueError as exc:
+        db.rollback()
+        raise _error(str(exc), error_code="LEAVE_BALANCE_INVALID") from exc
+
+
 @router.patch("/leave-balances/{balance_id}", response_model=schemas.LeaveBalanceRead)
 def patch_leave_balance(
     balance_id: str,
@@ -443,7 +556,7 @@ def patch_leave_balance(
     row = db.query(models.EmployeeLeaveBalance).options(
         selectinload(models.EmployeeLeaveBalance.user),
         selectinload(models.EmployeeLeaveBalance.leave_type),
-    ).filter(models.EmployeeLeaveBalance.amo_id == _amo(current_user), models.EmployeeLeaveBalance.id == balance_id).first()
+    ).filter(models.EmployeeLeaveBalance.amo_id == _amo(current_user), models.EmployeeLeaveBalance.id == balance_id).with_for_update(of=models.EmployeeLeaveBalance).first()
     if not row:
         raise _error("Leave balance not found", error_code="LEAVE_BALANCE_NOT_FOUND", status_code=404)
     services.update_balance(db, row=row, actor_user_id=current_user.id, payload=payload)
@@ -856,7 +969,7 @@ def list_timesheets(
 ):
     if not permissions.has_permission(db, user=current_user, permission=permissions.PermissionCode.TIMESHEET_APPROVE):
         user_id = current_user.id
-    return services.list_timesheets(db, amo_id=_amo(current_user), page_number=page, page_size=page_size, user_id=user_id, sheet_status=sheet_status, period_start=period_start, period_end=period_end)
+    return services.list_timesheets(db, amo_id=_amo(current_user), page_number=page, page_size=page_size, user_id=user_id, sheet_status=sheet_status, period_start=period_start, period_end=period_end, actor=current_user)
 
 
 @router.post("/timesheets/generate", response_model=list[schemas.TimesheetRead])
@@ -866,6 +979,14 @@ def generate_timesheets(
     current_user: account_models.User = Depends(get_current_active_user),
 ):
     _permission(db, current_user, permissions.PermissionCode.ATTENDANCE_MANAGE)
+    if not permissions.has_permission(db,user=current_user,permission=permissions.PermissionCode.WORKFORCE_VIEW_SENSITIVE):
+        if not current_user.department_id:
+            raise _error("A department is required for timesheet generation",status_code=403)
+        ids=[r[0] for r in db.query(account_models.User.id).filter(account_models.User.amo_id==_amo(current_user),account_models.User.department_id==current_user.department_id,account_models.User.is_active.is_(True)).all()]
+        if payload.user_ids and not set(payload.user_ids).issubset(ids):
+            raise _error("Generate timesheets only for your department",status_code=403)
+        if not ids:return []
+        payload.user_ids=payload.user_ids or ids
     try:
         rows = services.generate_timesheets(db, amo_id=_amo(current_user), actor_user_id=current_user.id, payload=payload)
         db.commit()

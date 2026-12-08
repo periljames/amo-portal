@@ -39,6 +39,7 @@ def create_task(
     entity_id: Optional[str] = None,
     priority: int = 3,
     metadata: Optional[dict] = None,
+    actor_user_id: Optional[str] = None,
 ) -> models.Task:
     existing = (
         db.query(models.Task)
@@ -73,7 +74,7 @@ def create_task(
     audit_services.log_event(
         db,
         amo_id=amo_id,
-        actor_user_id=owner_user_id,
+        actor_user_id=actor_user_id or owner_user_id,
         entity_type="tasks.task",
         entity_id=str(task.id),
         action="CREATED",

@@ -72,6 +72,15 @@ export const OFFLINE_CAPABILITY_REGISTRY: readonly OfflineCapabilityRule[] = [
     validate: (body) => Object.keys(body).length > 0,
   })),
   {
+    id: "publication-acknowledgement", method: "POST",
+    path: /^\/manuals\/t\/[^/]+\/[^/]+\/rev\/[^/]+\/acknowledge\/?$/,
+    capability: "draft-safe", autoQueue: true, module: "dms",
+    label: "publication acknowledgement",
+    validate: (body) => typeof body.acknowledgement_text === "string"
+      && body.acknowledgement_text.trim().length > 0
+      && /^[a-fA-F0-9]{64}$/.test(String(body.expected_source_sha256 || "")),
+  },
+  {
     id: "qms-checklist-fieldwork-update",
     method: "POST",
     path: QMS_FIELDWORK_MUTATION_PATH,

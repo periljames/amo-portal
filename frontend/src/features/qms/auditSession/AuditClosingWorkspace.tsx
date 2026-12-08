@@ -76,6 +76,8 @@ import {
   resolveActiveClosingStep,
 } from "./closingProgress";
 import "../../../styles/qms-audit-closing-workspace.css";
+import QualityAssistant from "../../../components/QMS/QualityAssistant";
+
 type Props = { amoCode: string; auditKey: string };
 type CeremonyBusy = "register" | "sign" | "verify-link" | null;
 
@@ -380,6 +382,7 @@ const AuditClosingWorkspace: React.FC<Props> = ({ amoCode, auditKey }) => {
         </div>
       ) : null}
       <div className="qms-audit-closing__body"><main>
+        <QualityAssistant amoCode={amoCode} auditId={auditId} purpose="REPORT" />
         <details open={activeClosingStep === 1} className={closingCardClass(1)} aria-current={activeClosingStep === 1 ? "step" : undefined}>
           <summary><FileCheck2 size={19} /><div><h3>1 · Freeze fieldwork and generate the closing report</h3><small>The report is built from the authoritative audit, checklist, finding, CAR and preparation state.</small></div></summary>
           {lockedReason(1) ? <div className="qms-audit-closing__locked">{lockedReason(1)}</div> : null}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -685,6 +686,24 @@ def _read_worker_metadata(path: Path) -> dict[str, Any]:
     return payload
 
 
+def pdf_worker_environment() -> dict[str, str]:
+    """Load only the PDF runtime, without importing the web application's ORM."""
+    env = dict(os.environ)
+    env["PYTHONNOUSERSITE"] = "1"
+    env["AMODB_SKIP_MODEL_IMPORTS"] = "1"
+    paths = [str(Path(__file__).resolve().parents[3])]
+    # The API can be launched from a user installation on Windows. Explicitly
+    # include its already-selected PDF dependency roots while keeping implicit
+    # user-site initialization disabled in the child process.
+    for name in ("pymupdf", "pypdfium2"):
+        spec = importlib.util.find_spec(name)
+        if spec and spec.origin:
+            paths.append(str(Path(spec.origin).resolve().parent.parent))
+    paths.extend(value for value in env.get("PYTHONPATH", "").split(os.pathsep) if value)
+    env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(paths))
+    return env
+
+
 def _run_worker(action: str, content: bytes) -> tuple[dict[str, Any], bytes | None]:
     _validate_input(content)
     root = _safe_work_root()
@@ -706,8 +725,7 @@ def _run_worker(action: str, content: bytes) -> tuple[dict[str, Any], bytes | No
             str(output_path),
             str(metadata_path),
         ]
-        env = dict(os.environ)
-        env["PYTHONNOUSERSITE"] = "1"
+        env = pdf_worker_environment()
         try:
             completed = subprocess.run(
                 command,

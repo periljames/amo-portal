@@ -16,6 +16,7 @@ import { Link } from "react-router-dom";
 import { getCachedUser } from "../../services/auth";
 import { isTenantAdmin } from "../../utils/tenantAccess";
 import { getQmsOperationalDashboard } from "../../services/qmsDashboard";
+import QmsResponsibilities from "./components/QmsResponsibilities";
 import QmsActionQueue from "./components/QmsActionQueue";
 import QmsDiagnosticsDrawer from "./components/QmsDiagnosticsDrawer";
 import QmsMyWork from "./components/QmsMyWork";
@@ -38,7 +39,7 @@ const QmsOperationalControlCentre: React.FC<{ amoCode: string }> = ({ amoCode })
   const currentUser = getCachedUser();
   const diagnosticsAuthorized = Boolean(
     isTenantAdmin(currentUser) || currentUser?.role === "QUALITY_MANAGER"
-    || currentUser?.role === "QUALITY_OFFICER"
+    || ["QUALITY_OFFICER", "QUALITY_SUPPORT_OFFICER"].includes(currentUser?.role||"")
     || currentUser?.role === "QUALITY_INSPECTOR",
   );
 
@@ -91,6 +92,8 @@ const QmsOperationalControlCentre: React.FC<{ amoCode: string }> = ({ amoCode })
           </Link>
         </div>
       </header>
+
+      <QmsResponsibilities amoCode={amoCode} />
 
       {dashboardQuery.isLoading && !dashboard ? (
         <WorkspaceLoading label="Loading current Quality work" />

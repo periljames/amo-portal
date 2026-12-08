@@ -48,7 +48,8 @@ class TransitionRequest(BaseModel):
 
 
 class AcknowledgeRequest(BaseModel):
-    acknowledgement_text: str
+    acknowledgement_text: str = Field(min_length=1, max_length=4000)
+    expected_source_sha256: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{64}$")
 
 
 class ExportCreate(BaseModel):

@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import and_, func, inspect, or_, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, selectinload, lazyload
 
 from ..accounts import models as account_models
 from ..audit import services as audit_services
@@ -1555,6 +1555,11 @@ def _assert_leave_type_eligibility(db: Session, *, amo_id: str, user_id: str, le
 
 
 def create_leave_type(db: Session, *, amo_id: str, actor_user_id: str, payload: schemas.LeaveTypeCreate) -> models.LeaveType:
+    code = payload.code.strip().upper()
+    if not code or not payload.name.strip():
+        raise ValueError("Enter a leave code and name")
+    if db.query(models.LeaveType.id).filter(models.LeaveType.amo_id == amo_id, models.LeaveType.code == code).first():
+        raise ValueError("A leave type with this code already exists")
     row = models.LeaveType(
         amo_id=amo_id,
         code=payload.code.strip().upper(),
@@ -1570,13 +1575,13 @@ def create_leave_type(db: Session, *, amo_id: str, actor_user_id: str, payload: 
 
 
 def update_leave_type(db: Session, *, row: models.LeaveType, actor_user_id: str, payload: schemas.LeaveTypeUpdate) -> models.LeaveType:
-    before = {"name": row.name, "availability_type": _enum_value(row.availability_type), "is_active": row.is_active}
+    before = {"name": row.name, "availability_type": _enum_value(row.availability_type), "is_active": row.is_active, "entitlement_policy_json": row.entitlement_policy_json}
     for key, value in _dump(payload, exclude_unset=True).items():
         setattr(row, key, value)
     row.updated_by_user_id = actor_user_id
     db.add(row)
     db.flush()
-    _audit(db, amo_id=row.amo_id, actor_user_id=actor_user_id, entity_type="LeaveType", entity_id=row.id, action="update", before=before, after={"name": row.name, "availability_type": _enum_value(row.availability_type), "is_active": row.is_active})
+    _audit(db, amo_id=row.amo_id, actor_user_id=actor_user_id, entity_type="LeaveType", entity_id=row.id, action="update", before=before, after={"name": row.name, "availability_type": _enum_value(row.availability_type), "is_active": row.is_active, "entitlement_policy_json": row.entitlement_policy_json})
     return row
 
 
@@ -1594,6 +1599,8 @@ def serialize_balance(row: models.EmployeeLeaveBalance) -> schemas.LeaveBalanceR
         leave_type_code=getattr(row.leave_type, "code", None),
         leave_type_name=getattr(row.leave_type, "name", None),
         leave_year=row.leave_year,
+        day_minutes=(row.policy_snapshot_json or {}).get("day_minutes", 480),
+        policy_snapshot_json=row.policy_snapshot_json or {},
         allocated_minutes=row.allocated_minutes,
         carried_minutes=row.carried_minutes,
         used_minutes=row.used_minutes,
@@ -1637,6 +1644,7 @@ def _requested_minutes(
     starts_at: datetime,
     ends_at: datetime,
     explicit: Optional[int],
+    leave_type=None,
 ) -> int:
     """Calculate leave against planned working time, never 24-hour days."""
 
@@ -1644,19 +1652,36 @@ def _requested_minutes(
         return int(explicit)
     amo = db.query(account_models.AMO).filter(account_models.AMO.id == amo_id).first()
     zone = calculations.get_zone(getattr(amo, "time_zone", None) or "UTC")
+    from .shift_accounting import published_leave_minutes
+    per_duty = leave_type is not None and (leave_type.entitlement_policy_json or {}).get("shift_leave_basis") == "ROSTERED_DUTY"
+    contract = active_contract_for_user(db, amo_id=amo_id, user_id=user_id, on_date=calculations.ensure_aware(starts_at).astimezone(zone).date()) if per_duty else None
+    daily = (getattr(contract, "standard_daily_minutes", None) or (leave_type.entitlement_policy_json or {}).get("default_day_minutes", 480)) if per_duty else None
+    published = published_leave_minutes(db, amo_id=amo_id, user_id=user_id, starts_at=starts_at, ends_at=ends_at, zone=zone, **({"leave_day_minutes": daily} if per_duty else {}))
+    if published is not None:
+        return published
     local_start = calculations.ensure_aware(starts_at).astimezone(zone).date()
     local_end = (calculations.ensure_aware(ends_at).astimezone(zone) - timedelta(microseconds=1)).date()
     preview = preview_patterns(
         db,
         amo_id=amo_id,
         payload=schemas.PatternPreviewRequest(
-            from_date=local_start,
+            from_date=local_start-timedelta(days=1),
             to_date=local_end,
             user_ids=[user_id],
         ),
     )
     if preview.items:
-        planned = sum(max(int(item.planned_minutes or 0), 0) for item in preview.items)
+        planned = 0
+        for item in preview.items:
+            minutes=max(int(item.planned_minutes or 0),0)
+            if per_duty and minutes>0:minutes=daily
+            begin,finish=getattr(item,"starts_at",None),getattr(item,"ends_at",None)
+            if begin and finish:
+                elapsed=calculations.duration_minutes(begin,finish)
+                minutes=round(minutes*calculations.overlap_minutes(begin,finish,starts_at,ends_at)/elapsed) if elapsed else 0
+            elif getattr(item,"work_date",local_start)<local_start:
+                minutes=0
+            planned+=minutes
         if planned <= 0:
             raise ValueError("The selected dates contain no scheduled working time")
         return planned
@@ -1673,25 +1698,32 @@ def _requested_minutes(
     return requested
 
 
-def _leave_balance(db: Session, *, request: models.LeaveRequest, create: bool = False) -> Optional[models.EmployeeLeaveBalance]:
-    leave_year = request.starts_at.year
-    query = db.query(models.EmployeeLeaveBalance).filter(
-        models.EmployeeLeaveBalance.amo_id == request.amo_id,
-        models.EmployeeLeaveBalance.user_id == request.user_id,
-        models.EmployeeLeaveBalance.leave_type_id == request.leave_type_id,
-        models.EmployeeLeaveBalance.leave_year == leave_year,
-    )
-    row = query.with_for_update().first()
-    if row is None and create:
-        row = models.EmployeeLeaveBalance(
-            amo_id=request.amo_id,
-            user_id=request.user_id,
-            leave_type_id=request.leave_type_id,
-            leave_year=leave_year,
-        )
-        db.add(row)
-        db.flush()
-    return row
+# The balance row lock is shared with all leave transitions.
+from .leave_balance_locking import load_leave_balance_for_update as _leave_balance, leave_balance_year
+
+
+def _lock_leave_request(db: Session, row: models.LeaveRequest) -> None:
+    """Refresh state under a row lock before testing a workflow transition."""
+    db.query(models.LeaveRequest).options(lazyload("*")).filter(
+        models.LeaveRequest.id == row.id, models.LeaveRequest.amo_id == row.amo_id,
+    ).populate_existing().with_for_update(of=models.LeaveRequest).one()
+
+
+def next_leave_approval_stage(row: models.LeaveRequest) -> Optional[str]:
+    if row.status == models.LeaveRequestStatus.SUBMITTED:
+        return "SUPERVISOR" if row.leave_type.supervisor_approval_required else "HR"
+    if row.status == models.LeaveRequestStatus.SUPERVISOR_APPROVED:
+        return "HR"
+    return None
+
+
+def can_decide_leave(db: Session, *, row: models.LeaveRequest, actor: account_models.User) -> bool:
+    if actor.id == row.user_id or effective_amo_id(actor) != row.amo_id:
+        return False
+    stage = next_leave_approval_stage(row)
+    if stage == "SUPERVISOR":
+        return permissions.has_permission(db, user=actor, permission=permissions.PermissionCode.LEAVE_REVIEW) and can_supervisor_decide_leave(db, row=row, actor=actor)
+    return stage == "HR" and permissions.has_permission(db, user=actor, permission=permissions.PermissionCode.LEAVE_APPROVE)
 
 
 def _published_roster_conflicts(db: Session, *, request: models.LeaveRequest) -> list[dict[str, Any]]:
@@ -1703,6 +1735,8 @@ def _published_roster_conflicts(db: Session, *, request: models.LeaveRequest) ->
         roster_models.RosterAssignment.amo_id == request.amo_id,
         roster_models.RosterAssignment.user_id == request.user_id,
         roster_models.RosterVersion.status == roster_models.RosterVersionStatus.PUBLISHED,
+        roster_models.RosterAssignment.deleted_at.is_(None),
+        roster_models.RosterAssignment.status.in_([roster_models.RosterAssignmentStatus.DUTY, roster_models.RosterAssignmentStatus.STANDBY, roster_models.RosterAssignmentStatus.TRAINING, roster_models.RosterAssignmentStatus.TRAVEL]),
         roster_models.RosterAssignment.starts_at < request.ends_at,
         roster_models.RosterAssignment.ends_at > request.starts_at,
     ).order_by(roster_models.RosterAssignment.starts_at.asc(), roster_models.RosterAssignment.id.asc()).all()
@@ -1752,8 +1786,14 @@ def serialize_leave_request(db: Session, row: models.LeaveRequest, *, actor: Opt
         comment=approval.comment,
         decided_at=approval.decided_at,
     ) for approval in sorted(row.approvals or [], key=lambda item: item.decided_at)]
+    contract = active_contract_for_user(db, amo_id=row.amo_id, user_id=row.user_id, on_date=row.starts_at.date())
+    policy = schemas.LeaveEntitlementPolicy.model_validate(getattr(row.leave_type, "entitlement_policy_json", None) or {})
+    daily = getattr(contract, "standard_daily_minutes", None) or policy.default_day_minutes
     return schemas.LeaveRequestRead(
-        can_approve=bool(actor and can_supervisor_decide_leave(db, row=row, actor=actor)),
+        day_minutes=daily,
+        requested_days=round(row.requested_minutes / daily, 4),
+        can_approve=bool(actor and can_decide_leave(db, row=row, actor=actor)),
+        next_approval_stage=next_leave_approval_stage(row),
         id=row.id,
         amo_id=row.amo_id,
         user_id=row.user_id,
@@ -1842,6 +1882,8 @@ def create_leave_request(
     _assert_leave_type_eligibility(db, amo_id=amo_id, user_id=target_user_id, leave_type=leave_type)
     if leave_type.requires_attachment and not payload.attachment_reference:
         raise ValueError("This leave type requires an attachment")
+    if payload.requested_minutes is not None and not permissions.has_permission(db, user=actor, permission=permissions.PermissionCode.LEAVE_MANAGE_BALANCES):
+        raise ValueError("Only HR balance managers may override calculated leave hours")
     requested = _requested_minutes(
         db,
         amo_id=amo_id,
@@ -1849,6 +1891,7 @@ def create_leave_request(
         starts_at=payload.starts_at,
         ends_at=payload.ends_at,
         explicit=payload.requested_minutes,
+        leave_type=leave_type,
     )
     overlap = _leave_query(db, amo_id=amo_id).filter(
         models.LeaveRequest.user_id == target_user_id,
@@ -1870,6 +1913,8 @@ def create_leave_request(
         created_by_user_id=actor.id,
         updated_by_user_id=actor.id,
     )
+    if leave_type.deducts_balance:
+        leave_balance_year(db, request=row)
     db.add(row)
     db.flush()
     _audit(db, amo_id=amo_id, actor_user_id=actor.id, entity_type="LeaveRequest", entity_id=row.id, action="create", after={"user_id": target_user_id, "starts_at": row.starts_at.isoformat(), "ends_at": row.ends_at.isoformat(), "requested_minutes": requested})
@@ -1877,13 +1922,23 @@ def create_leave_request(
 
 
 def update_leave_request(db: Session, *, row: models.LeaveRequest, actor: account_models.User, payload: schemas.LeaveRequestUpdate) -> models.LeaveRequest:
+    _lock_leave_request(db, row)
     if row.status != models.LeaveRequestStatus.DRAFT:
         raise ValueError("Only draft leave requests can be edited")
     if row.user_id != actor.id and not permissions.has_permission(db, user=actor, permission=permissions.PermissionCode.LEAVE_REVIEW):
         raise ValueError("Leave request edit denied")
+    if "requested_minutes" in _model_fields_set(payload) and not permissions.has_permission(db, user=actor, permission=permissions.PermissionCode.LEAVE_MANAGE_BALANCES):
+        raise ValueError("Only HR balance managers may override calculated leave hours")
     before = {"starts_at": row.starts_at.isoformat(), "ends_at": row.ends_at.isoformat(), "requested_minutes": row.requested_minutes}
     for key, value in _dump(payload, exclude_unset=True).items():
+        if value is None and key in {"leave_type_id", "starts_at", "ends_at", "requested_minutes"}:
+            raise ValueError(f"{key} cannot be null")
         setattr(row, key, value)
+    if "leave_type_id" in _model_fields_set(payload):
+        kind = db.query(models.LeaveType).filter(models.LeaveType.id == row.leave_type_id, models.LeaveType.amo_id == row.amo_id, models.LeaveType.is_active.is_(True)).first()
+        if not kind:
+            raise ValueError("Active leave type not found")
+        row.leave_type = kind
     if row.ends_at <= row.starts_at:
         raise ValueError("ends_at must be after starts_at")
     if "requested_minutes" not in _model_fields_set(payload):
@@ -1894,8 +1949,9 @@ def update_leave_request(db: Session, *, row: models.LeaveRequest, actor: accoun
             starts_at=row.starts_at,
             ends_at=row.ends_at,
             explicit=None,
+            leave_type=row.leave_type,
         )
-    if row.leave_type.requires_attachment and not row.attachment_reference:
+    if row.leave_type.requires_attachment and not (row.attachment_reference or "").strip():
         raise ValueError("This leave type requires an attachment")
     _assert_leave_type_eligibility(db, amo_id=row.amo_id, user_id=row.user_id, leave_type=row.leave_type)
     row.updated_by_user_id = actor.id
@@ -1906,12 +1962,25 @@ def update_leave_request(db: Session, *, row: models.LeaveRequest, actor: accoun
 
 
 def submit_leave_request(db: Session, *, row: models.LeaveRequest, actor: account_models.User) -> models.LeaveRequest:
+    _lock_leave_request(db, row)
     if row.status != models.LeaveRequestStatus.DRAFT:
         raise ValueError("Only draft leave requests can be submitted")
     if row.user_id != actor.id and not permissions.has_permission(db, user=actor, permission=permissions.PermissionCode.LEAVE_REVIEW):
         raise ValueError("Leave request submit denied")
     _assert_leave_type_eligibility(db, amo_id=row.amo_id, user_id=row.user_id, leave_type=row.leave_type)
-    balance = _leave_balance(db, request=row, create=True)
+    db.query(account_models.User).options(lazyload("*")).filter(account_models.User.id == row.user_id, account_models.User.amo_id == row.amo_id).with_for_update(of=account_models.User).one()
+    if not row.leave_type.is_active:
+        raise ValueError("This leave type is inactive")
+    if row.leave_type.requires_attachment and not (row.attachment_reference or "").strip():
+        raise ValueError("This leave type requires an attachment")
+    overlap = _leave_query(db, amo_id=row.amo_id).filter(
+        models.LeaveRequest.id != row.id, models.LeaveRequest.user_id == row.user_id,
+        models.LeaveRequest.status.in_([models.LeaveRequestStatus.SUBMITTED, models.LeaveRequestStatus.SUPERVISOR_APPROVED, models.LeaveRequestStatus.HR_APPROVED]),
+        models.LeaveRequest.starts_at < row.ends_at, models.LeaveRequest.ends_at > row.starts_at,
+    ).first()
+    if overlap:
+        raise ValueError("Leave request overlaps an existing active request")
+    balance = _leave_balance(db, request=row, create=True) if row.leave_type.deducts_balance else None
     if row.leave_type.deducts_balance:
         available = _balance_available(balance)
         if available < row.requested_minutes and not row.leave_type.allow_negative_balance:
@@ -1919,12 +1988,17 @@ def submit_leave_request(db: Session, *, row: models.LeaveRequest, actor: accoun
         balance.pending_minutes += row.requested_minutes
         balance.updated_by_user_id = actor.id
         db.add(balance)
+    from .shift_accounting import snapshot_leave_days
+    row.charge_days_json = snapshot_leave_days(db, row)
+    row.scheduled_days_json = snapshot_leave_days(db, row, scheduled=True)
     row.status = models.LeaveRequestStatus.SUBMITTED
     row.submitted_at = _utcnow()
     row.updated_by_user_id = actor.id
     db.add(row)
     db.flush()
     _audit(db, amo_id=row.amo_id, actor_user_id=actor.id, entity_type="LeaveRequest", entity_id=row.id, action="submit", after={"status": _enum_value(row.status), "pending_minutes": row.requested_minutes})
+    if not row.leave_type.supervisor_approval_required and not row.leave_type.hr_approval_required:
+        return _finalize_leave(db, row=row, actor=actor)
     supervisor = active_contract_for_user(db, amo_id=row.amo_id, user_id=row.user_id, on_date=row.starts_at.date())
     supervisor_user = getattr(supervisor, "supervisor", None)
     _send_email(
@@ -1970,11 +2044,12 @@ def _record_leave_decision(
 
 
 def supervisor_approve_leave(db: Session, *, row: models.LeaveRequest, actor: account_models.User, comment: Optional[str]) -> models.LeaveRequest:
+    _lock_leave_request(db, row)
     if row.status != models.LeaveRequestStatus.SUBMITTED:
         raise ValueError("Only submitted leave can receive supervisor approval")
     if row.user_id == actor.id:
         raise ValueError("Employees cannot approve their own leave")
-    if not can_supervisor_decide_leave(db, row=row, actor=actor):
+    if not row.leave_type.supervisor_approval_required or not can_decide_leave(db, row=row, actor=actor):
         raise ValueError("Only the employee's assigned supervisor or active departmental postholder may approve this request")
     _record_leave_decision(db, row=row, actor=actor, stage=models.LeaveApprovalStage.SUPERVISOR, decision=models.ApprovalDecision.APPROVED, comment=comment)
     row.status = models.LeaveRequestStatus.SUPERVISOR_APPROVED
@@ -1983,10 +2058,15 @@ def supervisor_approve_leave(db: Session, *, row: models.LeaveRequest, actor: ac
     db.add(row)
     db.flush()
     _audit(db, amo_id=row.amo_id, actor_user_id=actor.id, entity_type="LeaveRequest", entity_id=row.id, action="supervisor_approve", after={"status": _enum_value(row.status)})
+    if not row.leave_type.hr_approval_required:
+        return _finalize_leave(db, row=row, actor=actor)
     return row
 
 
 def hr_approve_leave(db: Session, *, row: models.LeaveRequest, actor: account_models.User, comment: Optional[str]) -> models.LeaveRequest:
+    _lock_leave_request(db, row)
+    if not permissions.has_permission(db, user=actor, permission=permissions.PermissionCode.LEAVE_APPROVE):
+        raise ValueError("Final leave approval permission is required")
     allowed = {models.LeaveRequestStatus.SUBMITTED, models.LeaveRequestStatus.SUPERVISOR_APPROVED}
     if row.status not in allowed:
         raise ValueError("Leave is not ready for HR approval")
@@ -1995,9 +2075,15 @@ def hr_approve_leave(db: Session, *, row: models.LeaveRequest, actor: account_mo
     if row.user_id == actor.id:
         raise ValueError("Employees cannot approve their own leave")
     _record_leave_decision(db, row=row, actor=actor, stage=models.LeaveApprovalStage.HR, decision=models.ApprovalDecision.APPROVED, comment=comment)
-    balance = _leave_balance(db, request=row, create=True)
+    return _finalize_leave(db, row=row, actor=actor)
+
+
+def _finalize_leave(db: Session, *, row: models.LeaveRequest, actor: account_models.User) -> models.LeaveRequest:
+    balance = _leave_balance(db, request=row) if row.leave_type.deducts_balance else None
     if row.leave_type.deducts_balance:
-        balance.pending_minutes = max(balance.pending_minutes - row.requested_minutes, 0)
+        if not balance or balance.pending_minutes < row.requested_minutes:
+            raise ValueError("Leave reservation is inconsistent; HR must reconcile the balance before approval")
+        balance.pending_minutes -= row.requested_minutes
         balance.used_minutes += row.requested_minutes
         balance.updated_by_user_id = actor.id
         db.add(balance)
@@ -2043,18 +2129,21 @@ def hr_approve_leave(db: Session, *, row: models.LeaveRequest, actor: account_mo
 
 
 def reject_leave(db: Session, *, row: models.LeaveRequest, actor: account_models.User, reason: Optional[str]) -> models.LeaveRequest:
-    if row.status in {models.LeaveRequestStatus.HR_APPROVED, models.LeaveRequestStatus.REJECTED, models.LeaveRequestStatus.CANCELLED, models.LeaveRequestStatus.RECALLED}:
-        raise ValueError("Leave request cannot be rejected in its current state")
-    if row.status == models.LeaveRequestStatus.SUBMITTED and not can_supervisor_decide_leave(db, row=row, actor=actor):
-        raise ValueError("Only the employee's assigned supervisor or active departmental postholder may reject this request")
-    if row.status == models.LeaveRequestStatus.SUPERVISOR_APPROVED and not permissions.has_permission(db, user=actor, permission=permissions.PermissionCode.LEAVE_APPROVE):
-        raise ValueError("Only the final leave approver may reject this request at this stage")
-    stage = models.LeaveApprovalStage.HR if row.status == models.LeaveRequestStatus.SUPERVISOR_APPROVED else models.LeaveApprovalStage.SUPERVISOR
+    _lock_leave_request(db, row)
+    if not can_decide_leave(db, row=row, actor=actor):
+        raise ValueError("This request is not awaiting your approval")
+    if not reason or len(reason.strip()) < 5:
+        raise ValueError("A rejection reason of at least five characters is required")
+    stage = models.LeaveApprovalStage(next_leave_approval_stage(row))
     _record_leave_decision(db, row=row, actor=actor, stage=stage, decision=models.ApprovalDecision.REJECTED, comment=reason)
     if row.status != models.LeaveRequestStatus.DRAFT and row.leave_type.deducts_balance:
         balance = _leave_balance(db, request=row)
+        if not balance:
+            raise ValueError("Leave reservation is missing; HR must reconcile the balance")
         if balance:
-            balance.pending_minutes = max(balance.pending_minutes - row.requested_minutes, 0)
+            if balance.pending_minutes < row.requested_minutes:
+                raise ValueError("Leave reservation is inconsistent; HR must reconcile the balance")
+            balance.pending_minutes -= row.requested_minutes
             balance.updated_by_user_id = actor.id
             db.add(balance)
     row.status = models.LeaveRequestStatus.REJECTED
@@ -2068,16 +2157,25 @@ def reject_leave(db: Session, *, row: models.LeaveRequest, actor: account_models
 
 
 def cancel_leave(db: Session, *, row: models.LeaveRequest, actor: account_models.User, reason: Optional[str]) -> models.LeaveRequest:
+    _lock_leave_request(db, row)
     if row.user_id != actor.id and not permissions.has_permission(db, user=actor, permission=permissions.PermissionCode.LEAVE_APPROVE):
         raise ValueError("Leave cancellation denied")
     if row.status in {models.LeaveRequestStatus.REJECTED, models.LeaveRequestStatus.CANCELLED, models.LeaveRequestStatus.RECALLED}:
         return row
+    if row.status == models.LeaveRequestStatus.HR_APPROVED and calculations.ensure_aware(row.starts_at) <= _utcnow():
+        raise ValueError("Leave that has started cannot be cancelled and refunded; HR must account for time taken through a balance adjustment")
     balance = _leave_balance(db, request=row)
+    if row.leave_type.deducts_balance and row.status != models.LeaveRequestStatus.DRAFT and not balance:
+        raise ValueError("Leave reservation is missing; HR must reconcile the balance")
     if balance and row.leave_type.deducts_balance:
         if row.status == models.LeaveRequestStatus.HR_APPROVED:
-            balance.used_minutes = max(balance.used_minutes - row.requested_minutes, 0)
+            if balance.used_minutes < row.requested_minutes:
+                raise ValueError("Used leave balance is inconsistent; HR must reconcile it")
+            balance.used_minutes -= row.requested_minutes
         elif row.status != models.LeaveRequestStatus.DRAFT:
-            balance.pending_minutes = max(balance.pending_minutes - row.requested_minutes, 0)
+            if balance.pending_minutes < row.requested_minutes:
+                raise ValueError("Leave reservation is inconsistent; HR must reconcile the balance")
+            balance.pending_minutes -= row.requested_minutes
         balance.updated_by_user_id = actor.id
         db.add(balance)
     event = db.query(models.EmployeeAvailabilityEvent).filter(
@@ -2307,13 +2405,15 @@ def create_attendance_event(db: Session, *, amo_id: str, actor: account_models.U
         account_models.User.amo_id == amo_id,
         account_models.User.id == user_id,
         account_models.User.is_active.is_(True),
-    ).with_for_update().first()
+    ).with_for_update(of=account_models.User).first()
     if not user or getattr(user, "is_system_account", False):
         raise ValueError("Active user not found in AMO scope")
     existing = db.query(models.AttendanceEvent).filter(models.AttendanceEvent.amo_id == amo_id, models.AttendanceEvent.idempotency_key == payload.idempotency_key).first()
     if existing:
         return existing
 
+    if user_id!=actor.id and not permissions.has_permission(db,user=actor,permission=permissions.PermissionCode.ATTENDANCE_MANAGE,department_id=user.department_id):
+        raise ValueError("Attendance correction is outside your department authority")
     occurred_at = calculations.ensure_aware(payload.occurred_at).astimezone(UTC)
     metadata_json = dict(payload.metadata_json or {})
     note = payload.note
@@ -2833,17 +2933,14 @@ def _published_assignments(
         roster_models.RosterAssignment.amo_id == amo_id,
         roster_models.RosterAssignment.user_id == user_id,
         roster_models.RosterVersion.status == roster_models.RosterVersionStatus.PUBLISHED,
+        roster_models.RosterAssignment.deleted_at.is_(None),
         roster_models.RosterAssignment.starts_at < end_dt,
         roster_models.RosterAssignment.ends_at > start_dt,
     ).order_by(roster_models.RosterAssignment.starts_at.asc(), roster_models.RosterAssignment.id.asc()).all()
 
 
 def _daily_attendance_minutes(events: Sequence[models.AttendanceEvent], *, timezone_name: str) -> dict[date, int]:
-    zone = calculations.get_zone(timezone_name)
-    by_day: dict[date, list[models.AttendanceEvent]] = defaultdict(list)
-    for event in events:
-        by_day[calculations.ensure_aware(event.occurred_at).astimezone(zone).date()].append(event)
-    return {day: calculations.calculate_attendance_totals(rows).paid_minutes for day, rows in by_day.items()}
+    return calculations.daily_paid_minutes(events, timezone_name=timezone_name)
 
 
 def generate_timesheets(
@@ -2867,6 +2964,7 @@ def generate_timesheets(
     output: list[models.Timesheet] = []
 
     for user in users:
+        db.query(account_models.User).options(lazyload("*")).filter(account_models.User.id==user.id,account_models.User.amo_id==amo_id).with_for_update(of=account_models.User).one()
         sheet = db.query(models.Timesheet).options(selectinload(models.Timesheet.lines)).filter(
             models.Timesheet.amo_id == amo_id,
             models.Timesheet.user_id == user.id,
@@ -2876,9 +2974,14 @@ def generate_timesheets(
         if sheet and sheet.status != models.TimesheetStatus.DRAFT:
             output.append(sheet)
             continue
+        if sheet and not payload.replace_draft:
+            output.append(sheet)
+            continue
         if sheet and payload.replace_draft:
             for line in list(sheet.lines or []):
                 db.delete(line)
+            db.flush()
+            db.expire(sheet, ["lines"])
         elif not sheet:
             sheet = models.Timesheet(
                 amo_id=amo_id,
@@ -2895,10 +2998,10 @@ def generate_timesheets(
         attendance_events = db.query(models.AttendanceEvent).filter(
             models.AttendanceEvent.amo_id == amo_id,
             models.AttendanceEvent.user_id == user.id,
-            models.AttendanceEvent.occurred_at >= start_dt,
-            models.AttendanceEvent.occurred_at < end_dt,
+            models.AttendanceEvent.occurred_at >= start_dt - ATTENDANCE_MAX_OPEN_SESSION,
+            models.AttendanceEvent.occurred_at < end_dt + ATTENDANCE_MAX_OPEN_SESSION,
         ).order_by(models.AttendanceEvent.occurred_at.asc()).all()
-        attendance_by_day = _daily_attendance_minutes(attendance_events, timezone_name=timezone_name)
+        attendance_by_day = {day:minutes for day,minutes in _daily_attendance_minutes(attendance_events, timezone_name=timezone_name).items() if payload.period_start <= day <= payload.period_end}
         work_logs = db.query(work_models.WorkLogEntry).filter(
             work_models.WorkLogEntry.amo_id == amo_id,
             work_models.WorkLogEntry.user_id == user.id,
@@ -2906,56 +3009,49 @@ def generate_timesheets(
             work_models.WorkLogEntry.end_time > start_dt,
         ).order_by(work_models.WorkLogEntry.start_time.asc(), work_models.WorkLogEntry.id.asc()).all()
 
-        assignment_by_day: dict[date, list[Any]] = defaultdict(list)
-        zone = calculations.get_zone(timezone_name)
-        for assignment in assignments:
-            assignment_by_day[calculations.ensure_aware(assignment.starts_at).astimezone(zone).date()].append(assignment)
-        planned_minutes = sum(int(getattr(row, "planned_minutes", None) or calculations.duration_minutes(row.starts_at, row.ends_at)) for row in assignments)
+        from .shift_accounting import planned_by_local_day, partition_day
+        assignment_by_day = planned_by_local_day(assignments, timezone_name=timezone_name, start_dt=start_dt, end_dt=end_dt)
+        planned_minutes = sum(minutes for rows in assignment_by_day.values() for _,minutes in rows)
         attendance_minutes = sum(attendance_by_day.values())
         productive_minutes = sum(max(int(round(float(row.actual_hours or 0) * 60)), 0) for row in work_logs)
-
-        all_days = sorted(set(attendance_by_day) | set(assignment_by_day))
-        classified_total = 0
-        for work_day in all_days:
-            actual = attendance_by_day.get(work_day, 0)
-            day_assignments = assignment_by_day.get(work_day, [])
-            if day_assignments:
-                primary = sorted(day_assignments, key=lambda row: (row.starts_at, row.id))[0]
-                category = _timesheet_line_category(primary)
-                roster_assignment_id = primary.id
-            else:
-                category = models.TimesheetCategory.OVERTIME if actual > 0 else models.TimesheetCategory.UNPAID_ABSENCE
-                roster_assignment_id = None
-            if actual == 0 and day_assignments:
-                expected = sum(int(getattr(row, "planned_minutes", None) or calculations.duration_minutes(row.starts_at, row.ends_at)) for row in day_assignments)
-                category = models.TimesheetCategory.UNPAID_ABSENCE
-                actual = expected
-            if actual <= 0:
+        # An approved source absence must be reflected through a controlled roster amendment.
+        # Refuse to turn unresolved approved leave into an unpaid-absence payroll line.
+        for assignment in assignments:
+            from .shift_accounting import BUSY
+            if assignment.status not in BUSY:
                 continue
-            db.add(models.TimesheetLine(
-                amo_id=amo_id,
-                timesheet_id=sheet.id,
-                work_date=work_day,
-                category=category,
-                minutes=actual,
-                roster_assignment_id=roster_assignment_id,
-                source="ATTENDANCE_ROSTER_RECONCILIATION",
-                description="Attendance classified against the published duty roster",
-            ))
-            classified_total += actual
-
-        overtime_minutes = max(attendance_minutes - planned_minutes, 0)
-        if overtime_minutes > 0:
-            db.add(models.TimesheetLine(
-                amo_id=amo_id,
-                timesheet_id=sheet.id,
-                work_date=payload.period_end,
-                category=models.TimesheetCategory.OVERTIME,
-                minutes=overtime_minutes,
-                source="CALCULATED_VARIANCE",
-                description="Attendance above published planned duty minutes",
-                metadata_json={"planned_minutes": planned_minutes, "attendance_minutes": attendance_minutes},
-            ))
+            conflict = db.query(models.EmployeeAvailabilityEvent.id).filter(
+                models.EmployeeAvailabilityEvent.amo_id==amo_id,models.EmployeeAvailabilityEvent.user_id==user.id,
+                models.EmployeeAvailabilityEvent.blocking.is_(True),models.EmployeeAvailabilityEvent.source_type=="LEAVE_REQUEST",
+                models.EmployeeAvailabilityEvent.starts_at<assignment.ends_at,models.EmployeeAvailabilityEvent.ends_at>assignment.starts_at,
+            ).first()
+            if conflict:
+                raise ValueError("Approved leave conflicts with published duty; reconcile the roster before generating timesheets")
+        overtime_minutes=0
+        for work_day in sorted(set(attendance_by_day)|set(assignment_by_day)):
+            actual=attendance_by_day.get(work_day,0)
+            day_assignments=assignment_by_day.get(work_day,[])
+            expected=sum(minutes for _,minutes in day_assignments)
+            regular,extra,absence=partition_day(actual,expected)
+            primary=day_assignments[0][0] if day_assignments else None
+            category=_timesheet_line_category(primary) if primary else models.TimesheetCategory.ORDINARY
+            for minutes,line_category,description in [
+                (regular,category,"Attendance reconciled against published duty"),
+                (extra,models.TimesheetCategory.OVERTIME,"Extra attendance requiring overtime and timesheet review"),
+                (absence,models.TimesheetCategory.UNPAID_ABSENCE,"Published duty without matching attendance; review the source records"),
+            ]:
+                if minutes<=0:continue
+                db.add(models.TimesheetLine(amo_id=amo_id,timesheet_id=sheet.id,work_date=work_day,category=line_category,minutes=minutes,roster_assignment_id=primary.id if primary else None,source="ATTENDANCE_ROSTER_RECONCILIATION",description=description))
+            overtime_minutes+=extra
+        approved_leave=db.query(models.LeaveRequest).filter(models.LeaveRequest.amo_id==amo_id,models.LeaveRequest.user_id==user.id,models.LeaveRequest.status==models.LeaveRequestStatus.HR_APPROVED,models.LeaveRequest.starts_at<end_dt,models.LeaveRequest.ends_at>start_dt).all()
+        for leave in approved_leave:
+            allocation=leave.scheduled_days_json or leave.charge_days_json or {}
+            if not allocation:
+                raise ValueError("Approved leave has no day allocation snapshot; HR must reconcile the source request before payroll generation")
+            for day_text,minutes in allocation.items():
+                work_day=date.fromisoformat(day_text)
+                if payload.period_start<=work_day<=payload.period_end and minutes>0:
+                    db.add(models.TimesheetLine(amo_id=amo_id,timesheet_id=sheet.id,work_date=work_day,category=models.TimesheetCategory.LEAVE if leave.leave_type.paid else models.TimesheetCategory.UNPAID_ABSENCE,minutes=minutes,source="APPROVED_LEAVE",description=leave.leave_type.name,metadata_json={"leave_request_id":leave.id,"paid":leave.leave_type.paid}))
         sheet.planned_minutes = planned_minutes
         sheet.attendance_minutes = attendance_minutes
         sheet.productive_minutes = productive_minutes
@@ -2964,6 +3060,7 @@ def generate_timesheets(
         sheet.updated_by_user_id = actor_user_id
         db.add(sheet)
         db.flush()
+        db.expire(sheet,["lines"])
         _audit(db, amo_id=amo_id, actor_user_id=actor_user_id, entity_type="Timesheet", entity_id=sheet.id, action="generate", after={"user_id": user.id, "planned_minutes": planned_minutes, "attendance_minutes": attendance_minutes, "productive_minutes": productive_minutes, "overtime_minutes": overtime_minutes})
         output.append(sheet)
     return output
@@ -2972,6 +3069,7 @@ def generate_timesheets(
 def serialize_timesheet(row: models.Timesheet) -> schemas.TimesheetRead:
     contract = getattr(row, "_active_contract", None)
     return schemas.TimesheetRead(
+        decision_stage=getattr(row,"_decision_stage",None),
         id=row.id,
         amo_id=row.amo_id,
         user_id=row.user_id,
@@ -3007,8 +3105,14 @@ def list_timesheets(
     sheet_status: Optional[models.TimesheetStatus] = None,
     period_start: Optional[date] = None,
     period_end: Optional[date] = None,
+    actor: Optional[account_models.User] = None,
 ) -> schemas.Page[schemas.TimesheetRead]:
     query = db.query(models.Timesheet).options(selectinload(models.Timesheet.user), selectinload(models.Timesheet.lines)).filter(models.Timesheet.amo_id == amo_id)
+    if actor and not permissions.has_permission(db,user=actor,permission=permissions.PermissionCode.WORKFORCE_VIEW_SENSITIVE):
+        if permissions.has_permission(db,user=actor,permission=permissions.PermissionCode.TIMESHEET_APPROVE) and actor.department_id:
+            query=query.join(account_models.User,account_models.User.id==models.Timesheet.user_id).filter(account_models.User.amo_id==amo_id,account_models.User.department_id==actor.department_id)
+        else:
+            query=query.filter(models.Timesheet.user_id==actor.id)
     if user_id:
         query = query.filter(models.Timesheet.user_id == user_id)
     if sheet_status:
@@ -3021,13 +3125,14 @@ def list_timesheets(
     rows, total = _paginate(query, page=page_number, page_size=page_size)
     for row in rows:
         row._active_contract = active_contract_for_user(db, amo_id=amo_id, user_id=row.user_id, on_date=row.period_end)
+        row._decision_stage = timesheet_decision_stage(db,actor,row) if actor else None
     return page([serialize_timesheet(row) for row in rows], page_number=page_number, page_size=page_size, total=total)
 
 
 def submit_timesheet(db: Session, *, row: models.Timesheet, actor: account_models.User) -> models.Timesheet:
     if row.status != models.TimesheetStatus.DRAFT:
         raise ValueError("Only draft timesheets can be submitted")
-    if row.user_id != actor.id and not permissions.has_permission(db, user=actor, permission=permissions.PermissionCode.ATTENDANCE_MANAGE):
+    if row.user_id != actor.id and not permissions.has_permission(db, user=actor, permission=permissions.PermissionCode.ATTENDANCE_MANAGE, department_id=getattr(row.user,"department_id",None)):
         raise ValueError("Timesheet submit denied")
     row.status = models.TimesheetStatus.SUBMITTED
     row.submitted_at = _utcnow()
@@ -3038,7 +3143,20 @@ def submit_timesheet(db: Session, *, row: models.Timesheet, actor: account_model
     return row
 
 
+def timesheet_decision_stage(db,actor,row):
+    if row.user_id==actor.id or row.amo_id!=effective_amo_id(actor):return None
+    if not permissions.has_permission(db,user=actor,permission=permissions.PermissionCode.TIMESHEET_APPROVE):return None
+    if row.status==models.TimesheetStatus.SUBMITTED:
+        contract=active_contract_for_user(db,amo_id=row.amo_id,user_id=row.user_id,on_date=row.period_end)
+        if getattr(contract,"supervisor_user_id",None)==actor.id or _is_department_postholder(db,row=row,actor=actor):return "SUPERVISOR"
+    if row.status==models.TimesheetStatus.SUPERVISOR_APPROVED and permissions.has_permission(db,user=actor,permission=permissions.PermissionCode.ATTENDANCE_APPROVE):return "HR"
+    return None
+
+
 def approve_timesheet(db: Session, *, row: models.Timesheet, actor: account_models.User, payload: schemas.TimesheetApprovalRequest) -> models.Timesheet:
+    db.query(models.Timesheet).options(lazyload("*")).filter(models.Timesheet.id==row.id,models.Timesheet.amo_id==effective_amo_id(actor)).populate_existing().with_for_update(of=models.Timesheet).one()
+    if timesheet_decision_stage(db,actor,row)!=_enum_value(payload.stage):
+        raise ValueError("This timesheet is not awaiting your approval")
     if row.user_id == actor.id:
         raise ValueError("Users cannot approve their own timesheets")
     if payload.stage == models.LeaveApprovalStage.SUPERVISOR:

@@ -37,7 +37,7 @@ describe("controlled rostering frontend contract", () => {
   it("provides calendar rotate and revoke controls without removing legacy self-service compatibility", () => {
     const service = source("../../services/rosteringControl.ts");
     const panel = source("./components/CalendarSubscriptionSecurityPanel.tsx");
-    const pages = source("./WorkforceRosteringPagesV2.tsx");
+    const pages = source("./RosteringPages.tsx");
     expect(service).toContain("/rostering/calendar/subscription/rotate");
     expect(service).toContain('method: "DELETE"');
     expect(panel).toContain("Rotate link");

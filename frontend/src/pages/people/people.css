@@ -1,0 +1,26 @@
+.people-app { padding:clamp(12px,2vw,28px); color:var(--text-primary); --text-strong:var(--text-primary); --surface-solid:var(--surface-elevated); --surface-raised:var(--surface-elevated); --accent-strong:var(--accent-primary); }
+.people-app__header { margin-bottom:20px; } .people-app__header p { color:var(--text-muted); margin:0 0 6px; } .people-app__header h1 { margin:0; font-size:clamp(1.4rem,3vw,2rem); }
+.people-app input,.people-app select,.people-app textarea { color:var(--text-primary); background:var(--surface-elevated); border-color:var(--border-subtle); } .people-app input::placeholder,.people-app textarea::placeholder { color:var(--text-muted); }
+.people-app button { max-width:100%; } .people-app .hr-people-directory { min-width:0; } .people-app .wr-table-wrap { overflow-x:auto; }
+
+.people-app {
+  --wr-surface: color-mix(in srgb, var(--surface) 94%, transparent);
+  --wr-surface-strong: color-mix(in srgb, var(--surface-elevated) 98%, transparent);
+  --wr-surface-soft: color-mix(in srgb, var(--surface-soft) 86%, transparent);
+  --wr-border: color-mix(in srgb, var(--border-subtle) 78%, transparent);
+  --wr-text: var(--text-primary);
+  --wr-muted: var(--text-secondary);
+  --wr-faint: var(--text-muted);
+  --wr-accent: var(--accent-primary);
+  --wr-accent-soft: var(--accent-primary-soft);
+  --wr-good: #16a34a;
+  --wr-good-soft: color-mix(in srgb, #22c55e 15%, var(--wr-surface));
+  --wr-warning: #d97706;
+  --wr-warning-soft: color-mix(in srgb, #f59e0b 17%, var(--wr-surface));
+  --wr-danger: #dc2626;
+  --wr-danger-soft: color-mix(in srgb, #ef4444 16%, var(--wr-surface));
+  --wr-info: #2563eb;
+  --wr-info-soft: color-mix(in srgb, #3b82f6 15%, var(--wr-surface));
+}
+
+.people-advanced-filters { margin:12px 0; } .people-advanced-filters summary { cursor:pointer; padding:10px 0; font-weight:600; }

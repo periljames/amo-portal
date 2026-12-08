@@ -1,5 +1,5 @@
 import { apiRequest } from "./apiClient";
-import { getCachedUser, onSessionEvent } from "./auth";
+import { getCachedUser, onSessionEvent, type PortalUser } from "./auth";
 
 const STORAGE_PREFIX = "amo_admin_profile_session";
 const CHANGE_EVENT = "amo-admin-profile-change";
@@ -17,6 +17,8 @@ let trackedWindow: EventTarget | null = null;
 let stopSessionTracking: (() => void) | null = null;
 
 export type AdminProfileState = {
+  tenant_id?: string;
+  capability_codes?: string[];
   eligible: boolean;
   active: boolean;
   session_id?: string | null;
@@ -261,8 +263,9 @@ export function onAdminProfileChange(
 export async function fetchAdminProfileState(amoCode: string): Promise<AdminProfileState> {
   const requester = captureRequester();
   const state = await apiRequest<AdminProfileState>(apiPath(amoCode, "state"), {
-    timeoutMs: 8_000,
-    cacheTtlMs: 5_000,
+    timeoutMs: 15_000,
+    cacheTtlMs: 0,
+    persistCache: false,
   });
   return cacheState(amoCode, requester, state);
 }
@@ -293,6 +296,16 @@ export async function deactivateAdminProfile(amoCode: string): Promise<AdminProf
 
 export function hasActiveTenantAdminProfile(amoCode?: string | null): boolean {
   return Boolean(amoCode && readCachedAdminProfileState(amoCode)?.active);
+}
+
+/** Presentation uses the server's timed projection, scoped to the current identity. */
+export function activeAdminCapabilityCodes(user: PortalUser | null | undefined): string[] {
+  if (!user?.amo_id || user.is_superuser || user.is_active === false) return [];
+  const tenant = user.amo_slug || user.amo_code;
+  if (!tenant) return [];
+  if (getCachedUser()?.id !== user.id) return [];
+  const state = readCachedAdminProfileState(tenant);
+  return state?.eligible && state.active && state.tenant_id === user.amo_id ? state.capability_codes || [] : [];
 }
 
 export async function listAdminAccessGrants(amoCode: string): Promise<{

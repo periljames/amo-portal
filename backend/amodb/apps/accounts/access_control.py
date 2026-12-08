@@ -53,7 +53,8 @@ PROTECTED_DECISION_CAPABILITIES = frozenset({
     "qms.document.approve", "qms.document.publish", "qms.document.review",
     "qms.authorization.approve", "qms.authorization.review",
     "qms.authorization.exemption.approve", "qms.reports.attest_authority",
-    "doc_control.revision.publish",
+    "qms.management_review.manage",
+    "doc_control.revision.publish", "doc_control.document.approve",
 })
 
 
@@ -99,6 +100,12 @@ def effective_capability_decisions(
         models.AuthCapabilityDefinition.code.in_(requested),
     ).all()
     result.update({code: CapabilityDecision(False, "CAPABILITY_MISSING") for (code,) in defined})
+    # Explicit, timed Admin View retains full tenant capability access. The
+    # security dependency verifies the session on every authenticated request.
+    # A standing admin appointment alone does not activate this operational mode.
+    if getattr(user, "_admin_profile_elevated", False):
+        result.update({code: CapabilityDecision(True, "ADMIN_VIEW") for (code,) in defined})
+        return result
     grants = _active_assignment_query(
         db, amo_id=str(user.amo_id), user_id=str(user.id),
     ).join(
@@ -164,6 +171,7 @@ def effective_capability_decisions(
 
 
 OPERATIONAL_CAPABILITIES = {
+    "doc_control.document.approve": ("documents", "Record an assigned accountable document decision."),
     "doc_control.document.create": ("documents", "Create controlled-document records."),
     "doc_control.revision.publish": ("documents", "Publish a fully approved controlled-document revision."),
     "doc_control.tr.transition": ("documents", "Transition temporary-revision records."),
@@ -171,7 +179,7 @@ OPERATIONAL_CAPABILITIES = {
 }
 
 OPERATIONAL_CAPABILITIES_BY_PROFILE = {
-    "DOCUMENT_CONTROL_OFFICER": frozenset(OPERATIONAL_CAPABILITIES),
+    "DOCUMENT_CONTROL_OFFICER": frozenset(OPERATIONAL_CAPABILITIES) - {"doc_control.document.approve"},
     "QUALITY_MANAGER": frozenset({"doc_control.document.create", "doc_control.revision.publish"}),
     "QUALITY_OFFICER": frozenset({"doc_control.document.create"}),
 }
@@ -219,13 +227,7 @@ QUALITY_AUDITOR_CAPABILITIES = frozenset({
     "qms.management_review.view", "qms.supplier.view", "qms.equipment.view",
     "qms.risk.view", "qms.change.view", "qms.training.view",
 })
-QUALITY_SUPPORT_CAPABILITIES = frozenset({
-    "qms.people.view",
-    "qms.dashboard.view", "qms.inbox.view", "qms.calendar.view",
-    "qms.audit.view", "qms.finding.view", "qms.car.view",
-    "qms.document.view", "qms.evidence.view", "qms.training.view",
-    "qms.reports.view",
-})
+QUALITY_SUPPORT_CAPABILITIES = QUALITY_OFFICER_CAPABILITIES
 QUALITY_DOCUMENT_CONTROL_CAPABILITIES = frozenset({
     "qms.people.view",
     "qms.dashboard.view", "qms.inbox.view", "qms.document.view",
@@ -342,13 +344,16 @@ def _workflow_capabilities_for_profile(
                 if template and template["base"] == base_role_key:
                     result.update(codes)
 
+    if base_role_key == "ACCOUNTABLE_EXECUTIVE" and module_permissions.get("documents"):
+        result.add("doc_control.document.approve")
+
     quality_level = module_permissions.get("quality")
     if quality_level:
         if base_role_key == "ACCOUNTABLE_EXECUTIVE":
             result.update(QUALITY_EXECUTIVE_CAPABILITIES)
         elif base_role_key == "QUALITY_MANAGER":
             result.update(QUALITY_MANAGER_CAPABILITIES)
-        elif base_role_key == "QUALITY_OFFICER":
+        elif base_role_key in {"QUALITY_OFFICER", "QUALITY_SUPPORT_OFFICER"}:
             result.update(
                 QUALITY_OFFICER_CAPABILITIES
                 if quality_level == "manage"
@@ -356,8 +361,6 @@ def _workflow_capabilities_for_profile(
             )
         elif base_role_key in {"QUALITY_INSPECTOR", "AUDITOR"}:
             result.update(QUALITY_AUDITOR_CAPABILITIES)
-        elif base_role_key == "QUALITY_SUPPORT_OFFICER":
-            result.update(QUALITY_SUPPORT_CAPABILITIES)
         elif base_role_key == "DOCUMENT_CONTROL_OFFICER":
             result.update(QUALITY_DOCUMENT_CONTROL_CAPABILITIES)
         else:
@@ -426,7 +429,7 @@ DEFAULT_ACCESS_PROFILE_TEMPLATES = (
     dict(code="WORKSHOP_MANAGER", name="Workshop Manager", base="WORKSHOP_MANAGER", category="KCAR_2025_MANAGEMENT", reports="ACCOUNTABLE_EXECUTIVE", regulated=True, description="Controls approved component-workshop activity and resources.", modules=_modules("maintenance", "production", "planning", "technical_records", "training", "documents", "rostering", "fleet", "stores", "procurement", "quality", manage=("maintenance", "production", "technical_records", "rostering", "fleet"))),
     dict(code="QUALITY_OFFICER", name="Quality Officer", base="QUALITY_OFFICER", category="QUALITY", reports="QUALITY_MANAGER", regulated=False, description="Quality-system preparation and follow-up without Quality Manager approval authority.", modules=_modules("quality", "training", "documents", "rostering", "maintenance", "technical_records", "procurement", "reliability", manage=("quality", "reliability"))),
     dict(code="DOCUMENT_CONTROL_OFFICER", name="Document Control Officer (Librarian)", base="DOCUMENT_CONTROL_OFFICER", category="QUALITY", reports="QUALITY_MANAGER", regulated=False, description="Controls documents, distribution, library custody and retained records.", modules=_modules("documents", "quality", "training", "rostering", manage=("documents",))),
-    dict(code="QUALITY_SUPPORT_OFFICER", name="Quality Support Officer", base="QUALITY_SUPPORT_OFFICER", category="QUALITY", reports="QUALITY_MANAGER", regulated=False, description="Administrative quality support without audit, approval or finding-closure authority.", modules=_modules("quality", "training", "documents", "rostering")),
+    dict(code="QUALITY_SUPPORT_OFFICER", name="Quality Support Officer", base="QUALITY_SUPPORT_OFFICER", category="QUALITY", reports="QUALITY_MANAGER", regulated=False, description="Quality operations: audits, findings, corrective actions and reporting.", modules=_modules("quality", "training", "documents", "rostering", manage=("quality",))),
     dict(code="AUDITOR", name="Auditor", base="AUDITOR", category="QUALITY", reports="QUALITY_MANAGER", regulated=False, description="Audit fieldwork access; approval authority remains segregated.", modules=_modules("quality", "training", "documents", "rostering", "maintenance", "technical_records", "stores", "procurement", manage=("quality",))),
     dict(code="QUALITY_INSPECTOR", name="Quality Control Officer / Inspector", base="QUALITY_INSPECTOR", category="QUALITY", reports="QUALITY_MANAGER", regulated=False, description="Inspection persona only; the actual inspection and certification scope remains a separate authorization.", modules=_modules("maintenance", "production", "quality", "training", "documents", "technical_records", "rostering", "procurement", "reliability", manage=("maintenance", "procurement", "reliability"))),
     dict(code="SAFETY_OFFICER", name="Safety Officer", base="SAFETY_OFFICER", category="SAFETY", reports="SAFETY_MANAGER", regulated=False, description="Safety reporting, investigation support and promotion under the Safety Manager.", modules=_modules("safety", "quality", "training", "documents", "rostering", "maintenance", "reliability", manage=("safety", "reliability"))),
@@ -738,6 +741,7 @@ def assign_primary_access_profile(
     user: models.User,
     profile_id: str,
     actor_user_id: str | None,
+    preserve_existing_scope: bool = False,
 ) -> models.AuthRoleDefinition:
     if user.is_superuser:
         raise ValueError("Platform superusers cannot receive tenant access profiles")
@@ -759,7 +763,8 @@ def assign_primary_access_profile(
     # organisational position. Account administration must not silently put a
     # different portal profile over that approved position.
     from amodb.apps.workforce import governance_models
-    today = date.today()
+    from ..workforce.offboarding_governance import tenant_today
+    today = tenant_today(db, amo_id=str(user.amo_id))
     governed_position = db.query(governance_models.WorkforcePosition).join(
         governance_models.WorkforcePersonPlacement,
         governance_models.WorkforcePersonPlacement.position_id
@@ -821,7 +826,8 @@ def assign_primary_access_profile(
         )
         db.add(matching)
     else:
-        matching.department_id = user.department_id
+        if not preserve_existing_scope:
+            matching.department_id = user.department_id
         matching.assigned_by_user_id = actor_user_id
         matching.valid_to = None
     user.role = base_role
@@ -874,6 +880,8 @@ def capability_codes_for_user(db: Session, *, user: models.User, include_admin_a
         )
     if not tenant_member(user):
         return []
+    if getattr(user, "_admin_profile_elevated", False):
+        return sorted(code for (code,) in db.query(models.AuthCapabilityDefinition.code).all())
     assignments = _active_assignment_query(
         db, amo_id=str(user.amo_id), user_id=str(user.id)
     ).filter(models.AuthUserRoleAssignment.is_primary.is_(True))

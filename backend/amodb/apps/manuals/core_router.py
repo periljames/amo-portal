@@ -2156,15 +2156,28 @@ def get_workflow(tenant_slug: str, manual_id: str, rev_id: str, db: Session = De
 
 
 @router.post("/t/{tenant_slug}/{manual_id}/rev/{rev_id}/acknowledge")
-def acknowledge_revision(tenant_slug: str, manual_id: str, rev_id: str, payload: AcknowledgeRequest, request: Request, db: Session = Depends(get_db)):
+def acknowledge_revision(tenant_slug: str, manual_id: str, rev_id: str, payload: AcknowledgeRequest, request: Request, db: Session = Depends(get_db), current_user: account_models.User = Depends(get_current_active_user)):
     tenant = _tenant_by_slug(db, tenant_slug)
-    actor_id = get_current_actor_id()
-    ack = db.query(models.Acknowledgement).filter(models.Acknowledgement.revision_id == rev_id, models.Acknowledgement.holder_user_id == actor_id).first()
+    if str(current_user.amo_id) != str(tenant.amo_id) and not getattr(current_user, "is_superuser", False):
+        raise HTTPException(status_code=403, detail="Publication belongs to another tenant")
+    revision = db.query(models.ManualRevision).join(models.Manual, models.Manual.id == models.ManualRevision.manual_id).filter(models.Manual.id == manual_id, models.Manual.tenant_id == tenant.id, models.ManualRevision.id == rev_id).first()
+    if not revision:
+        raise HTTPException(status_code=404, detail="Publication revision not found")
+    actor_id = str(current_user.id)
+    ack = db.query(models.Acknowledgement).filter(models.Acknowledgement.revision_id == rev_id, models.Acknowledgement.holder_user_id == actor_id).with_for_update().first()
     if not ack:
-        ack = models.Acknowledgement(revision_id=rev_id, holder_user_id=actor_id, due_at=datetime.utcnow() + timedelta(days=10))
-        db.add(ack)
+        raise HTTPException(status_code=403, detail="No acknowledgement is assigned to this account")
+    if ack.acknowledged_at is not None:
+        return {"status": "ok", "acknowledged_at": ack.acknowledged_at}
+    if revision.status_enum != models.ManualRevisionStatus.PUBLISHED:
+        raise HTTPException(status_code=409, detail="This revision is no longer published. Review the current publication before acknowledging.")
+    if payload.expected_source_sha256 and payload.expected_source_sha256.lower() != str(revision.source_sha256 or "").lower():
+        raise HTTPException(status_code=409, detail="The publication source changed. Reopen it before acknowledging.")
+    text = payload.acknowledgement_text.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="Acknowledgement text is required")
     ack.acknowledged_at = datetime.utcnow()
-    ack.acknowledgement_text = payload.acknowledgement_text
+    ack.acknowledgement_text = text
     ack.status_enum = "ACKNOWLEDGED"
     _audit(db, tenant.id, actor_id, "revision.acknowledged", "acknowledgement", ack.id, request)
     db.commit()

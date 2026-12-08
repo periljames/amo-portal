@@ -76,6 +76,12 @@ body[data-color-scheme="light"] .pdfv5-shell {
   border-radius: 0;
 }
 
+/* A percentage-height chain can collapse before a hidden tab is restored.
+   Keep a real reading viewport so both resize observers can initialise. */
+.pdfv5-shell { min-height: min(520px, 65dvh); }
+.pdfv5-reader-host > .pdfv3-reader { min-height: min(520px, 65dvh); }
+.pdfv5-shell .pdfv3-viewport { min-height: min(300px, 38dvh); }
+
 .pdfv5-mobile-scrim {
   display: none;
 }
@@ -662,4 +668,16 @@ body[data-color-scheme="light"] .pdfv5-shell {
   .pdfv5-navigator {
     transition: none;
   }
+}
+
+/* Native compositor scrolling; offscreen contents rows do not need layout/paint. */
+.pdfv5-outline > button {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 32px;
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .pdfv5-outline > button { contain-intrinsic-size: auto 42px; }
+}
+.pdfv3-toolbar button:active, .pdfv5-tabs button:active {
+  background: var(--pdfv5-hover, rgba(128,128,128,.18));
 }

@@ -1,5 +1,5 @@
 /* eslint react-refresh/only-export-components: ["error", { "allowExportNames": ["useDocumentControlRoute"] }] */
-import { useMemo, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import {
   Archive,
   BookOpen,
@@ -18,7 +18,6 @@ import DepartmentLayout from "../../components/Layout/DepartmentLayout";
 import DocumentationAssistantPanel from "../manuals/DocumentationAssistantPanel";
 import DocumentControlJobLauncher from "./DocumentControlJobLauncher";
 import DocumentLifecycleHeaderActions from "./DocumentLifecycleHeaderActions";
-import DocumentWorkflowGuide from "./DocumentWorkflowGuide";
 import { useDocumentControlRoute } from "./documentControlRoute";
 import "./documentControlWorkspace.css";
 import "./documentControlExperience.css";
@@ -88,34 +87,39 @@ export default function DocumentControlShell({
   eyebrow = "DOCUMENT CONTROL",
   subtitle,
   actions,
+  secondaryActions,
   canControl = true,
+  canConfigure = false,
+  assistantRevisionId,
   children,
 }: {
   title: string;
   eyebrow?: string;
   subtitle: string;
   actions?: ReactNode;
+  secondaryActions?: ReactNode;
   canControl?: boolean;
+  canConfigure?: boolean;
+  assistantRevisionId?: string | null;
   children: ReactNode;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { amoCode, tenant, basePath } = useDocumentControlRoute();
   const active = primaryWorkspaceForPath(location.pathname);
-  const visibleWorkspaces = PRIMARY_WORKSPACES.filter((workspace) => canControl || !workspace.controlOnly);
+  const visibleWorkspaces = PRIMARY_WORKSPACES.filter((workspace) => canControl
+    ? ["home", "library", "changes", "distribution"].includes(workspace.id)
+    : ["home", "library"].includes(workspace.id));
+  const moreWorkspaces = PRIMARY_WORKSPACES.filter(workspace => !visibleWorkspaces.includes(workspace) && (workspace.id !== "administration" || canConfigure));
   const assistantDocumentId = active === "library" ? libraryDocumentId(location.pathname) : undefined;
   const assistantParams = new URLSearchParams(location.search);
   const assistantQuery = assistantParams.get("assistant_query") || "";
   const assistantRequested = assistantParams.get("assistant") === "1";
   const showContextualAssistant = Boolean(tenant && location.pathname.includes("/document-control/library"));
-  const lifecycleActions = canControl && tenant
+  const lifecycleActions = canControl && tenant && assistantDocumentId
     ? <DocumentLifecycleHeaderActions tenant={tenant} basePath={basePath} manualId={assistantDocumentId} />
     : null;
-  const startWork = canControl ? <DocumentControlJobLauncher basePath={basePath} /> : null;
-  const workflowRefreshKey = useMemo(() => ({ actions }), [actions]);
-  const workflowGuide = tenant && assistantDocumentId
-    ? <DocumentWorkflowGuide tenant={tenant} basePath={basePath} manualId={assistantDocumentId} refreshKey={workflowRefreshKey} />
-    : null;
+  const startWork = canControl && !assistantDocumentId ? <DocumentControlJobLauncher basePath={basePath} /> : null;
 
   const body = (
     <div className="dc-workspace">
@@ -125,12 +129,18 @@ export default function DocumentControlShell({
           <h1>{title}</h1>
           <span>{subtitle}</span>
         </div>
-        {actions || lifecycleActions || startWork ? <div className="dc-workspace__header-actions">{startWork}{lifecycleActions}{actions}</div> : null}
+        {actions || lifecycleActions || startWork ? <div className="dc-workspace__header-actions">
+          {assistantDocumentId ? <>
+            {actions}
+            {(lifecycleActions || secondaryActions) && <details className="dc-document-options">
+              <summary className="dc-button">Document options</summary>
+              <div>{secondaryActions}{lifecycleActions}</div>
+            </details>}
+          </> : <>{startWork}{lifecycleActions}{actions}</>}
+        </div> : null}
       </header>
 
-      {workflowGuide}
-
-      <nav className="dc-workspace__nav dc-workspace__nav--primary" aria-label="Document Control">
+      {!assistantDocumentId && <nav className="dc-workspace__nav dc-workspace__nav--primary" aria-label="Document Control">
         {visibleWorkspaces.map((workspace) => {
           const Icon = workspace.icon;
           const isActive = active === workspace.id;
@@ -147,16 +157,20 @@ export default function DocumentControlShell({
             </button>
           );
         })}
-        {canControl&&amoCode&&<button type="button"
+        {canControl && <details className="dc-document-options"><summary className="dc-button">More workspaces</summary><div>
+          {moreWorkspaces.map(workspace => <button type="button" key={workspace.id} onClick={() => navigate(`${basePath}${workspace.path}`)}>{workspace.label}</button>)}
+        {canConfigure&&amoCode&&<button type="button"
           onClick={()=>navigate(`/maintenance/${encodeURIComponent(amoCode)}/doc-control/provider-evidence`)}>
           Provider evidence & retention
         </button>}
-      </nav>
+        </div></details>}
+      </nav>}
 
       <main className="dc-workspace__content">{children}</main>
       {showContextualAssistant ? <DocumentationAssistantPanel
         tenant={tenant}
         manualId={assistantDocumentId}
+          revisionId={assistantRevisionId || assistantParams.get("revision")}
         defaultOpen={assistantRequested}
         initialQuery={assistantQuery}
         initialMode="ASSIST"

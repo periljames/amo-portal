@@ -8,7 +8,7 @@ import {
   type ControlledRosterSettings,
 } from "../../../services/rosteringControl";
 import { errorMessage } from "../rosterUi";
-import { useWorkforcePermissions } from "../hooks/useWorkforcePermissions";
+import { useWorkforcePermissions } from "../../../hooks/useWorkforcePermissions";
 import { RosterLoading } from "./RosterShell";
 import { RosterShiftOperationalPolicyPanel } from "./RosterShiftOperationalPolicyPanel";
 

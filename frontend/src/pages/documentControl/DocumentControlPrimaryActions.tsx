@@ -1,4 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { FileUp, Pencil, Rocket, ShieldCheck, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
@@ -76,9 +77,9 @@ export default function DocumentControlPrimaryActions({ detail, tenant, basePath
 }
 
 function DialogShell({ title, description, busy, onClose, children }: { title: string; description: string; busy: boolean; onClose: () => void; children: ReactNode }) {
-  return <div className="publications-upload-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}><section className="publications-upload-dialog" role="dialog" aria-modal="true" aria-label={title}>
+  return createPortal(<div className="publications-upload-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}><section className="publications-upload-dialog" role="dialog" aria-modal="true" aria-label={title}>
     <header><div><h2>{title}</h2><p>{description}</p></div><button type="button" onClick={onClose} disabled={busy} aria-label="Close"><X size={18} /></button></header>{children}
-  </section></div>;
+  </section></div>, document.body);
 }
 
 function PropertiesDialog({ detail, tenant, onClose, onChanged }: { detail: DocumentDetailResponse; tenant: string; onClose: () => void; onChanged: () => void }) {

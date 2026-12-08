@@ -370,3 +370,15 @@ export function getPlannerPreferences(): Promise<PlannerPreferenceRead> {
 export function updatePlannerPreferences(payload: Partial<PlannerPreferenceRead>): Promise<PlannerPreferenceRead> {
   return apiJson(`${ROOT}/planner-preferences`, { method: "PATCH", body: jsonBody(payload) });
 }
+
+export function findLeaveBalanceEmployees(q: string): Promise<{id:string;name:string;staff_code:string}[]> {
+  return apiJson(`${ROOT}/leave-balance-employees${queryString({q})}`);
+}
+export function createLeaveBalance(payload:{user_id:string;leave_type_id:string;leave_year:number;allocated_minutes:number;carried_minutes:number;adjustment_minutes:number}):Promise<LeaveBalanceRead>{
+  return apiJson(`${ROOT}/leave-balances`,{method:"POST",body:jsonBody(payload)});
+}
+
+export type LeaveInitialization = {leave_year:number;carry_forward:boolean;leave_type_id?:string|null;preview:boolean;created:number;carry_forward_applied:number;would_create:number;items:{user_id:string;employee:string;leave_type:string;leave_year:number;existing:boolean;allocated_minutes:number;day_minutes:number;carry_forward_minutes:number;issue?:string|null}[]};
+export function initializeLeaveBalances(payload:{leave_year:number;leave_type_id?:string;user_id?:string;carry_forward?:boolean;preview:boolean}):Promise<LeaveInitialization>{
+ return apiJson(`${ROOT}/leave-balances/initialize`,{method:"POST",body:jsonBody(payload)});
+}

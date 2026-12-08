@@ -1,3 +1,4 @@
+import UserAccessPanel from "./admin-users/UserAccessPanel";
 import InlineLoading from "../components/shared/InlineLoading";
 import { sanitizeDownloadFilename } from "../utils/downloads";
 import React, { useMemo, useState } from "react";
@@ -8,7 +9,6 @@ import DepartmentLayout from "../components/Layout/DepartmentLayout";
 import { getCachedUser, getContext } from "../services/auth";
 import { getTenantAccessFramework } from "../services/accessProfiles";
 import {
-  applyAdminUserEmploymentAction,
   bulkAdminUserAction,
   downloadAdminUserExport,
   enableAdminUser,
@@ -27,11 +27,10 @@ import type {
   AdminUserGroupRead,
   AdminUserUpdatePayload,
   AdminUserWorkspace,
-  UserEmploymentActionPayload,
 } from "../services/adminUsers";
 import "../styles/admin-user-management.css";
 
-type ProfileTab = "profile" | "permissions" | "groups" | "tasks" | "lifecycle" | "activity" | "login";
+type ProfileTab = "profile" | "permissions" | "groups" | "tasks" | "activity" | "login";
 
 const formatRole = (value: string) => value.replaceAll("_", " ");
 
@@ -113,13 +112,6 @@ const AdminUserDetailPage: React.FC = () => {
   const [reviewTitle, setReviewTitle] = useState("Authorization review");
   const [reviewDueAt, setReviewDueAt] = useState("");
   const [groupToAddId, setGroupToAddId] = useState("");
-  const [lifecycleAction, setLifecycleAction] = useState<UserEmploymentActionPayload["action"]>("transfer");
-  const [lifecycleDepartmentId, setLifecycleDepartmentId] = useState("");
-  const [lifecycleTitle, setLifecycleTitle] = useState("");
-  const [lifecycleStatus, setLifecycleStatus] = useState("");
-  const [lifecycleNote, setLifecycleNote] = useState("");
-  const [lifecycleEffectiveFrom, setLifecycleEffectiveFrom] = useState("");
-  const [lifecycleEffectiveTo, setLifecycleEffectiveTo] = useState("");
   const [feedback, setFeedback] = useState("");
 
   const workspaceQuery = useQuery({
@@ -170,8 +162,6 @@ const AdminUserDetailPage: React.FC = () => {
     setProfileSecondaryPhone(user.secondary_phone || "");
     setProfileGender(workspace?.profile?.gender === "FEMALE" || workspace?.profile?.gender === "MALE" ? workspace.profile.gender : "UNSPECIFIED");
     setProfileStandingAdmin(Boolean(user.is_amo_admin));
-    setLifecycleDepartmentId(user.department_id || "");
-    setLifecycleTitle(user.position_title || "");
   }, [user, workspace?.profile?.gender]);
 
   const updateUserMutation = useMutation({
@@ -221,14 +211,6 @@ const AdminUserDetailPage: React.FC = () => {
     },
   });
 
-  const lifecycleMutation = useMutation({
-    mutationFn: (payload: UserEmploymentActionPayload) => applyAdminUserEmploymentAction(resolvedUserId, payload),
-    onSuccess: async (result) => {
-      setFeedback(`Lifecycle action ${result.action} applied.`);
-      await refreshWorkspace();
-    },
-  });
-
   const exportMutation = useMutation({
     mutationFn: () => downloadAdminUserExport(resolvedUserId),
     onSuccess: (result) => {
@@ -268,7 +250,7 @@ const AdminUserDetailPage: React.FC = () => {
           <div>
             <p className="aum-eyebrow">User Profile</p>
             <h1>{user.full_name}</h1>
-            <p className="aum-subtitle">Full user admin workspace for profile control, permissions, group assignment, leave handling, and audit evidence export.</p>
+            <p className="aum-subtitle">Full user admin workspace for profile control, permissions, group assignment, and audit evidence export.</p>
           </div>
           <div className="aum-header-actions">
             <button type="button" className="aum-button aum-button--secondary" onClick={() => navigate(`/maintenance/${resolvedAmoCode}/admin/users`)}>
@@ -310,7 +292,6 @@ const AdminUserDetailPage: React.FC = () => {
             ["permissions", "Certifying authorizations"],
             ["groups", "Groups"],
             ["tasks", "Tasks"],
-            ["lifecycle", "Lifecycle"],
             ["activity", "Activity"],
             ["login", "Login"],
           ] as const).map(([key, label]) => (
@@ -368,16 +349,17 @@ const AdminUserDetailPage: React.FC = () => {
                 <div className="aum-row-actions wrap top-gap">
                   <button type="button" className="aum-button aum-button--ghost" onClick={() => exportMutation.mutate()}>Export full record</button>
                 </div>
-                <div className="aum-note">Offboarding preserves this regulated personnel record. Disable the account, revoke sessions, and complete the employment lifecycle; users are never hard-deleted.</div>
+                <div className="aum-note">Offboarding preserves this regulated personnel record. Disable the account, revoke sessions, and complete offboarding in People & Organisation; users are never hard-deleted.</div>
               </div>
             </article>
           </section>
         ) : null}
 
         {activeTab === "permissions" ? (
+          <> {currentUser&&!currentUser.is_superuser&&<UserAccessPanel userId={user.id} profileId={user.access_profile_id} amoCode={resolvedAmoCode} />}
           <section className="aum-two-col">
             <article className="aum-panel">
-              <div className="aum-panel-header"><div><h2>Governed certifying authorization</h2><p>Portal administrators can inspect this record but cannot issue or withdraw maintenance privileges. Authorization decisions belong to the competence workflow and retain readiness, recommendation, committee and decision evidence.</p></div></div>
+              <div className="aum-panel-header"><div><h2>Maintenance authorisations</h2><p>Manage maintenance authorisations in Training & Competence.</p></div></div>
               <div className="aum-stack">
                 <button type="button" className="aum-button aum-button--primary" onClick={() => navigate(`/maintenance/${resolvedAmoCode}/training/competence/authorizations`)}>
                   Open Training &amp; Competence authorizations
@@ -390,7 +372,7 @@ const AdminUserDetailPage: React.FC = () => {
               </div>
             </article>
             <article className="aum-panel">
-              <div className="aum-panel-header"><div><h2>Certifying authorization record</h2><p>Read-only visibility. Expired, restricted, suspended and withdrawn records remain available as auditable history.</p></div></div>
+              <div className="aum-panel-header"><div><h2>Certifying authorization record</h2><p>Current and previous authorisations.</p></div></div>
               <div className="aum-table-wrap">
                 <table className="aum-table">
                   <thead><tr><th>Code</th><th>Authorization</th><th>Scope</th><th>Effective</th><th>Expires</th><th>Status</th></tr></thead>
@@ -411,7 +393,7 @@ const AdminUserDetailPage: React.FC = () => {
                 </table>
               </div>
             </article>
-          </section>
+          </section></>
         ) : null}
 
         {activeTab === "groups" ? (
@@ -461,40 +443,6 @@ const AdminUserDetailPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
-          </section>
-        ) : null}
-
-        {activeTab === "lifecycle" ? (
-          <section className="aum-two-col">
-            <article className="aum-panel">
-              <div className="aum-panel-header"><div><h2>Employment lifecycle</h2><p>Manage employment status, descriptive transfer data and availability. Promotions and demotions belong to effective-dated Workforce positions.</p></div></div>
-              <div className="aum-stack">
-                <label className="aum-field"><span>Action</span><select className="aum-select" value={lifecycleAction} onChange={(event) => setLifecycleAction(event.target.value as UserEmploymentActionPayload["action"])}><option value="new_hire">New hire</option><option value="transfer">Transfer descriptive department</option><option value="resign">Resign</option><option value="reinstate">Reinstate</option><option value="reemploy">Re-employ</option><option value="schedule_leave">Schedule leave</option><option value="return_from_leave">Return from leave</option></select></label>
-                <label className="aum-field"><span>Department</span><select className="aum-select" value={lifecycleDepartmentId} onChange={(event) => setLifecycleDepartmentId(event.target.value)}><option value="">Unassigned</option>{departments.map((department: AdminDepartmentRead) => <option key={department.id} value={department.id}>{department.name}</option>)}</select></label>
-                <label className="aum-field"><span>Job role / title</span><input className="aum-input" value={lifecycleTitle} onChange={(event) => setLifecycleTitle(event.target.value)} /></label>
-                <label className="aum-field"><span>Employment status text</span><input className="aum-input" value={lifecycleStatus} onChange={(event) => setLifecycleStatus(event.target.value)} /></label>
-                <label className="aum-field"><span>Note</span><textarea className="aum-textarea" rows={3} value={lifecycleNote} onChange={(event) => setLifecycleNote(event.target.value)} /></label>
-                <label className="aum-field"><span>{lifecycleAction === "reinstate" || lifecycleAction === "reemploy" ? "New workforce start" : "Effective from"}</span><input className="aum-input" type="datetime-local" required={lifecycleAction === "reinstate" || lifecycleAction === "reemploy"} value={lifecycleEffectiveFrom} onChange={(event) => setLifecycleEffectiveFrom(event.target.value)} />{lifecycleAction === "reinstate" || lifecycleAction === "reemploy" ? <small>This starts a new contract period and becomes the locked workforce date.</small> : null}</label>
-                <label className="aum-field"><span>Effective to</span><input className="aum-input" type="datetime-local" value={lifecycleEffectiveTo} onChange={(event) => setLifecycleEffectiveTo(event.target.value)} /></label>
-                <div className="aum-note">Access-profile changes belong in Profile. Governed position changes belong in Workforce; lifecycle notes and display titles do not grant authority.</div>
-                <button type="button" className="aum-button aum-button--primary" disabled={(lifecycleAction === "reinstate" || lifecycleAction === "reemploy") && !lifecycleEffectiveFrom} onClick={() => lifecycleMutation.mutate({ action: lifecycleAction, department_id: lifecycleDepartmentId || undefined, position_title: lifecycleTitle || undefined, employment_status: lifecycleStatus || undefined, note: lifecycleNote || undefined, effective_from: lifecycleEffectiveFrom || undefined, effective_to: lifecycleEffectiveTo || undefined })}>Apply lifecycle action</button>
-              </div>
-            </article>
-            <article className="aum-panel">
-              <div className="aum-panel-header"><div><h2>Availability history</h2><p>Leave and return-to-duty events that affect planning and manpower availability.</p></div></div>
-              <div className="aum-table-wrap">
-                <table className="aum-table">
-                  <thead><tr><th>Status</th><th>Effective from</th><th>Effective to</th><th>Note</th><th>Updated</th></tr></thead>
-                  <tbody>
-                    {workspace.availability.length === 0 ? (
-                      <tr><td colSpan={5} className="aum-empty-row">No availability history recorded.</td></tr>
-                    ) : workspace.availability.map((entry) => (
-                      <tr key={entry.id}><td>{entry.status}</td><td>{formatDateTime(entry.effective_from)}</td><td>{formatDateTime(entry.effective_to)}</td><td>{entry.note || "—"}</td><td>{formatDateTime(entry.updated_at)}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </article>
           </section>
         ) : null}
 

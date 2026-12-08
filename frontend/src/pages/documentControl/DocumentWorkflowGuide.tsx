@@ -318,6 +318,8 @@ export default function DocumentWorkflowGuide({
       </button>
     </div>
 
+    <details className="dc-flow-guide__details" open={blockers.length > 0 || undefined}>
+      <summary>Workflow details & evidence{blockers.length ? ` · ${blockers.length} blocker(s)` : ""}</summary>
     <div className="dc-flow-guide__readiness-row" aria-label="Workflow readiness">
       <ReadinessItem label="Stage" value={stage} />
       <ReadinessItem label="Training" value={workflow?.training_readiness_status} />
@@ -339,6 +341,7 @@ export default function DocumentWorkflowGuide({
       </div>
     </div>
 
-    {REVIEW_STATES.has(workflow?.state || "") && !canAct ? <div className="dc-flow-guide__notice"><CheckCircle2 size={15} /><span>The next controlled decision is assigned to an authorized reviewer or approver. You can still inspect the record and retained evidence.</span></div> : null}
+    </details>
+    {REVIEW_STATES.has(workflow?.state || "") && !canAct ? <div className="dc-flow-guide__notice"><CheckCircle2 size={15} /><span>The next decision is assigned to an authorized reviewer.</span></div> : null}
   </section>;
 }

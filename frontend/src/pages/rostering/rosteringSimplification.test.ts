@@ -8,10 +8,10 @@ function readSource(relativePath: string): string {
   return readFileSync(new URL(relativePath, import.meta.url), "utf8");
 }
 
-const pagesSource = readSource("./WorkforceRosteringPagesV2.tsx");
+const pagesSource = readSource("./RosteringPages.tsx");
 const setupSource = readSource("./components/RosteringSetupWorkspace.tsx");
 const studioSource = readSource("./components/WorkPatternStudio.tsx");
-const workforceSource = readSource("./components/WorkforceOperationsWorkspace.tsx");
+const workforceSource = readSource("../people/components/WorkforceOperationsWorkspace.tsx");
 const shellSource = readSource("./components/RosterShell.tsx");
 const manifestSource = readSource("../../app/portalRouteManifest.ts");
 

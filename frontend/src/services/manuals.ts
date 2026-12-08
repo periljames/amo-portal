@@ -268,10 +268,10 @@ export async function transitionManualLifecycle(
   };
 }
 
-export async function acknowledgeRevision(tenantSlug: string, manualId: string, revId: string, acknowledgementText: string) {
+export async function acknowledgeRevision(tenantSlug: string, manualId: string, revId: string, acknowledgementText: string, expectedSourceSha256?: string) {
   return request<{ status: string }>(`/manuals/t/${tenantSlug}/${manualId}/rev/${revId}/acknowledge`, {
     method: "POST",
-    body: JSON.stringify({ acknowledgement_text: acknowledgementText }),
+    body: JSON.stringify({ acknowledgement_text: acknowledgementText, expected_source_sha256: expectedSourceSha256 }),
   });
 }
 

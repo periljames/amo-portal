@@ -21,6 +21,9 @@ export type PdfReaderCapabilities = {
   is_dynamic_xfa: boolean;
   encrypted: boolean;
   unsupported_reason?: string | null;
+  inspection_status?: "VERIFIED" | "REVIEW_REQUIRED";
+  inspection_diagnostic?: string | null;
+  document_mode?: "REFERENCE" | "FORM";
   can_fill: boolean;
   can_save_draft: boolean;
   can_download_original: boolean;
@@ -46,6 +49,18 @@ function revisionPath(tenant: string, manualId: string, revisionId: string): str
   return `/manuals/t/${encodeURIComponent(tenant.toLowerCase())}/${encodeURIComponent(manualId)}/rev/${encodeURIComponent(revisionId)}`;
 }
 
+export class PdfReaderRequestError extends Error {
+  public readonly status: number;
+  public readonly code: string;
+
+  constructor(message: string, status: number, code: string) {
+    super(message);
+    this.name = "PdfReaderRequestError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
 async function authenticatedFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(authHeaders());
   if (init.headers) new Headers(init.headers).forEach((value, key) => headers.set(key, value));
@@ -56,14 +71,16 @@ async function authenticatedFetch(path: string, init: RequestInit = {}): Promise
   });
   if (!response.ok) {
     let message = `PDF reader request failed (${response.status})`;
+    let code = "";
     try {
       const payload = await response.json();
       const detail = payload?.detail;
+      code = typeof detail === "object" ? String(detail?.code || "") : "";
       message = typeof detail === "string" ? detail : String(detail?.message || message);
     } catch {
       // Retain the status fallback for non-JSON proxy or storage errors.
     }
-    throw new Error(message);
+    throw new PdfReaderRequestError(message, response.status, code);
   }
   return response;
 }

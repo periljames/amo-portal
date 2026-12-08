@@ -15,7 +15,6 @@ const workspaceNames = [
   "RosterOperationsWorkspace",
   "ComplianceImpact",
   "MyRosterWorkspace",
-  "WorkforceHrWorkspace",
   "RosteringSetupWorkspace",
 ];
 const profile = {
@@ -66,8 +65,7 @@ const workspaceEntries = workspaceNames.map((name) => ({
 }));
 const workspaceKeys = new Set(workspaceEntries.map(({ entry }) => entry?.[0]).filter(Boolean));
 const explicitRouteEntry = entries.find(([key, record]) =>
-  sourceMatches(key, record, "WorkforceRosteringPagesV2")
-  || sourceMatches(key, record, "RosteringPages"),
+  sourceMatches(key, record, "RosteringPages"),
 );
 const graphRouteEntry = entries
   .map((entry) => ({
@@ -112,7 +110,6 @@ const routeKey = routeEntry[0];
 const scenarios = {
   planner: collectDependencyFiles([routeKey, workspaceMap.get("UnifiedRosterPlanner")[0]]),
   setup: collectDependencyFiles([routeKey, workspaceMap.get("RosteringSetupWorkspace")[0]]),
-  workforce: collectDependencyFiles([routeKey, workspaceMap.get("WorkforceHrWorkspace")[0]]),
 };
 
 async function createNetworkClient(context, page, phase) {

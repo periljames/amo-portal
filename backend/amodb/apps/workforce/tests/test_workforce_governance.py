@@ -164,7 +164,14 @@ def test_governed_directory_and_all_controlled_mutations() -> None:
             id=_id(), amo_id=amo_id, code="SUP", canonical_title="Maintenance Supervisor",
             job_family_id=family.id, grade_id=grade.id, is_supervisory=True, is_active=True,
         )
+        acting_position = governance_models.WorkforcePosition(
+            id=_id(), amo_id=amo_id, code="ACTING-LEAD", canonical_title="Acting Maintenance Lead",
+            reports_to_position_id=supervisor_position.id, management_level="SUPERVISOR",
+            job_family_id=family.id, grade_id=grade.id, is_supervisory=True, is_active=True,
+        )
         db.add_all([engineering, line, quality, family, grade, technician_position, supervisor_position])
+        db.flush()
+        db.add(acting_position)
         db.flush()
 
         db.add_all([
@@ -197,7 +204,7 @@ def test_governed_directory_and_all_controlled_mutations() -> None:
             ),
             governance_models.WorkforcePersonPlacement(
                 id=_id(), amo_id=amo_id, user_id=supervisor.id, org_unit_id=line.id,
-                position_id=supervisor_position.id, placement_type="PRIMARY", base_station_id=nbo.id,
+                position_id=supervisor_position.id, placement_type="PRIMARY", base_station_id=None,
                 effective_from=today - timedelta(days=365),
             ),
             governance_models.WorkforcePersonPlacement(
@@ -259,7 +266,7 @@ def test_governed_directory_and_all_controlled_mutations() -> None:
 
         mutations = [
             ("ASSIGN_ORGANIZATION", {"effective_on": today.isoformat(), "org_unit_id": quality.id, "placement_type": "SECONDARY"}),
-            ("ASSIGN_POSITION", {"effective_on": today.isoformat(), "position_id": supervisor_position.id, "preferred_title": "Acting Maintenance Lead"}),
+            ("ASSIGN_POSITION", {"effective_on": today.isoformat(), "position_id": acting_position.id, "preferred_title": "Acting Maintenance Lead"}),
             ("ASSIGN_BASES", {"effective_on": today.isoformat(), "primary_base_station_id": mba.id, "secondary_base_station_id": nbo.id}),
             ("ASSIGN_SUPERVISOR", {"effective_on": today.isoformat(), "supervisor_user_id": supervisor.id}),
             ("UPDATE_GROUPS", {"effective_on": today.isoformat(), "group_ids": [group.id], "group_mode": "ADD"}),

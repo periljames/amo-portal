@@ -100,7 +100,8 @@ def split_pay_segments(
     if normal_minutes:
         classification = pay_policy.DutyPayClassification.NORMAL_DUTY
         minimum = pay_policy.minimum_multiplier(classification, contractual_minimum=contractual_floor)
-        output.append(PaySegment(normal_minutes, base_category, classification, minimum))
+        normal_category = models.TimesheetCategory.ORDINARY if base_category == models.TimesheetCategory.OVERTIME else base_category
+        output.append(PaySegment(normal_minutes, normal_category, classification, minimum))
     if overtime_minutes:
         classification = pay_policy.DutyPayClassification.ORDINARY_OT
         minimum = pay_policy.minimum_multiplier(classification, contractual_minimum=contractual_floor)
@@ -416,7 +417,7 @@ def install_service_policy(service_module) -> None:
         apply_pay_classification(
             db,
             amo_id=amo_id,
-            sheets=rows,
+            sheets=[row for row in rows if row.status == models.TimesheetStatus.DRAFT],
             period_start=payload.period_start,
             period_end=payload.period_end,
             timezone_name=getattr(amo, "time_zone", None) or "UTC",

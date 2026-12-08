@@ -43,7 +43,7 @@ import type {
 } from "../../../types/rosteringAutomation";
 import { errorMessage, newIdempotencyKey } from "../rosterUi";
 import { zonedWallTimeToIso } from "../timezone";
-import { useWorkforcePermissions } from "../hooks/useWorkforcePermissions";
+import { useWorkforcePermissions } from "../../../hooks/useWorkforcePermissions";
 import { EmptyState, RosterLoading, StatusPill } from "./RosterShell";
 import { RosterPeriodQuickActions } from "./RosterPeriodQuickActions";
 import { WorkPatternStudio } from "./WorkPatternStudio";

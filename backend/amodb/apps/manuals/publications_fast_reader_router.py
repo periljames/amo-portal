@@ -213,10 +213,10 @@ def _reader_metadata(
         source_exact = False
         layout_renderer = "OFFICE_PDF_PROOF"
     elif office_layout_supported:
-        rendered_url = f"/manuals/t/{tenant_slug}/{manual.id}/rev/{revision.id}/rendered.pdf?v={cache_key}"
+        rendered_url = f"/manuals/t/{tenant_slug}/{manual.id}/rev/{revision.id}/stream-layout.pdf?v={cache_key}"
         rendered_size = 0
         source_exact = False
-        layout_renderer = "OFFICE_BROWSER_FALLBACK"
+        layout_renderer = "OFFICE_PDF_PROOF"
     else:
         rendered_url = f"/manuals/t/{tenant_slug}/{manual.id}/rev/{revision.id}/rendered.pdf?v={cache_key}"
         rendered_size = 0
@@ -254,7 +254,7 @@ def _reader_metadata(
         "rendered_pdf_url": rendered_url,
         "rendered_pdf_size_bytes": rendered_size,
         "download_filename": f"{manual.code}_Rev_{revision.rev_number or 'current'}.pdf",
-        "reader_mode": "pdf" if source_type == "PDF" or office_layout_ready else "html",
+        "reader_mode": "pdf" if source_type == "PDF" or office_layout_supported else "html",
         "layout_renderer": layout_renderer,
         "layout_proof_supported": office_layout_supported,
         "layout_proof_available": office_layout_ready,
@@ -657,6 +657,10 @@ def stream_publication_office_layout(
     except OfficeLayoutError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     path = derivative.path
+    # A cold Office conversion can outlive the database's idle transaction
+    # timeout. Release the read transaction before recording derived metadata.
+    db.rollback()
+    revision = db.get(models.ManualRevision, revision_id)
     if int(getattr(revision, "source_page_count", 0) or 0) != derivative.page_count:
         revision.source_page_count = derivative.page_count
         db.add(revision)

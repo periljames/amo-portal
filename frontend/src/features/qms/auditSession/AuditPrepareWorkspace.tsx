@@ -1,3 +1,4 @@
+import QualityAssistant from "../../../components/QMS/QualityAssistant";
 import { useQmsAdminMode } from "../../../hooks/useQmsAdminMode";
 import AuditStageLoading from "./AuditStageLoading";
 import WorkflowDisclosure from "./WorkflowDisclosure";
@@ -955,6 +956,7 @@ const AuditPrepareWorkspace: React.FC<Props> = ({ amoCode, auditKey }) => {
 
   return (
     <section className="qms-occurrence-stage qms-audit-prepare-stage" aria-label="Pre-audit preparation workspace" id="audit-occurrence-prepare">
+      <QualityAssistant amoCode={amoCode} auditId={auditId} />
       <div className="qms-audit-prepare-stage__toolbar">
         <div className="qms-audit-prepare-stage__intro">
           <h2 className="qms-audit-prepare-stage__title">Prepare for fieldwork</h2>

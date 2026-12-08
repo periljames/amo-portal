@@ -145,7 +145,6 @@ class _SafeHTTPSHandler(urllib.request.HTTPSHandler):
             factory,
             request,
             context=self._context,
-            check_hostname=self._check_hostname,
         )
 
 
@@ -185,7 +184,7 @@ def json_request(
     )
     started = time.perf_counter()
     try:
-        with opener.open(request, timeout=max(1.0, min(timeout, 20.0))) as response:
+        with opener.open(request, timeout=max(1.0, min(timeout, 120.0))) as response:
             raw = response.read(2 * 1024 * 1024)
             status = int(response.status)
     except urllib.error.HTTPError as exc:

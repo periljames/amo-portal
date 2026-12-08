@@ -12,6 +12,7 @@ from ...security import get_current_active_user
 from ..accounts import access_control, models as account_models
 from ..audit import services as audit_services
 from . import governance_directory, governance_schemas, hierarchy_roles, permissions, services, supervisor_governance
+from .organisation_setup import OrganisationSetup
 
 router = APIRouter(prefix="/workforce/hr", tags=["workforce-governance"])
 
@@ -32,16 +33,52 @@ def _view(db: Session, user: account_models.User):
 
 def _manage(db: Session, user: account_models.User):
     permissions.require_permission(db, user=user, permission=permissions.PermissionCode.WORKFORCE_MANAGE_CONTRACTS)
+    from ..quality.tenant_security import set_postgres_tenant_context
+    set_postgres_tenant_context(db, amo_id=_amo(user), user_id=str(user.id))
+
+
+@router.get("/organisation-templates")
+def organisation_templates(db: Session = Depends(get_db),
+    current_user: account_models.User = Depends(get_current_active_user)):
+    _view(db, current_user)
+    from .organisation_setup import suggestions
+    return {"items": suggestions()}
+
+
+@router.post("/organisation-setup", status_code=status.HTTP_201_CREATED)
+def initialise_organisation(payload: OrganisationSetup, db: Session = Depends(get_db),
+    current_user: account_models.User = Depends(get_current_active_user)):
+    _manage(db, current_user)
+    from .organisation_setup import apply_setup
+    from ..quality.tenant_security import set_postgres_tenant_context
+    set_postgres_tenant_context(db, amo_id=_amo(current_user), user_id=str(current_user.id))
+    try:
+        result = apply_setup(db, actor=current_user, draft=payload)
+        db.commit()
+        return result
+    except ValueError as exc:
+        db.rollback()
+        raise _error(str(exc), code="ORGANISATION_SETUP_INVALID") from exc
+    except IntegrityError as exc:
+        db.rollback()
+        raise _error("The organisation changed. Refresh before applying this draft.",
+                     code="ORGANISATION_SETUP_CONFLICT", status_code=409) from exc
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.get("/organogram", response_model=governance_schemas.OrganogramRead)
 def organogram(
+    on_date: date | None = None,
     db: Session = Depends(get_db),
     current_user: account_models.User = Depends(get_current_active_user),
 ):
     _view(db, current_user)
     amo_id = _amo(current_user)
-    day = governance_directory._today(db, amo_id=amo_id)
+    from ..quality.tenant_security import set_postgres_tenant_context
+    set_postgres_tenant_context(db, amo_id=amo_id, user_id=str(current_user.id))
+    day = on_date or governance_directory._today(db, amo_id=amo_id)
     snapshot = supervisor_governance.organisation_snapshot(db, amo_id=amo_id, on_date=day)
     relationships = []
     for user_id in sorted(snapshot.users):
@@ -56,6 +93,14 @@ def organogram(
         ))
     return governance_schemas.OrganogramRead(
         as_of=day,
+        topology_basis=snapshot.topology_basis,
+        people={user_id: user.full_name for user_id, user in snapshot.users.items()},
+        units=[{"id": unit_id, "name": unit.name, "parent_id": unit.parent_id,
+                "unit_type": unit.unit_type} for unit_id, unit in snapshot.units.items()],
+        appointments=[{"id": row.id, "user_id": row.user_id, "position_id": row.position_id,
+            "org_unit_id": row.org_unit_id, "base_station_id": row.base_station_id,
+            "placement_type": row.placement_type, "effective_from": row.effective_from,
+            "effective_to": row.effective_to} for row in snapshot.placements],
         positions=[governance_schemas.OrganogramPositionRead(
             position_id=position_id, title=row.canonical_title,
             reports_to_position_id=row.reports_to_position_id,

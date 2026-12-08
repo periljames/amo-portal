@@ -22,7 +22,7 @@ from starlette.staticfiles import StaticFiles
 # Windows registry MIME mappings can classify module workers as plain text.
 mimetypes.add_type("text/javascript", ".mjs")
 
-API_PATH = re.compile(r"^/(auth|accounts|admin|billing|aircraft|work-orders|crs|training|public|quality|qms|platform|reliability|resilience|audit|audit-events|bootstrap|integrations|api|notifications|email-logs|tasks|health|healthz|livez|readyz|time|manuals|doc-control|records|foundations|rostering|workforce)(?:/|$)", re.I)
+API_PATH = re.compile(r"^/(auth|accounts|admin|billing|aircraft|work-orders|crs|training|public|quality|qms|platform|reliability|resilience|audit|audit-events|bootstrap|integrations|api|notifications|email-logs|tasks|work|health|healthz|livez|readyz|time|manuals|doc-control|records|foundations|rostering|workforce)(?:/|$)", re.I)
 HOP_HEADERS = {b"connection", b"keep-alive", b"proxy-authenticate", b"proxy-authorization", b"te", b"trailer", b"transfer-encoding", b"upgrade"}
 class NoUpstreamCookies(DefaultCookiePolicy):
     def set_ok(self, cookie, request):

@@ -6,6 +6,7 @@ import socket
 import time
 from datetime import datetime, timezone
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy.orm import Session
 
@@ -611,6 +612,34 @@ def _process_checkout(db: Session, job: models.SaaSJob) -> dict[str, Any]:
 
 
 def process_job(db: Session, job: models.SaaSJob) -> dict[str, Any]:
+    if job.job_type == "WORKFLOW_NOTIFICATION":
+        from amodb.apps.notifications import service as mail, models as mail_models
+        from amodb.apps.quality.models import QMSNotification
+        from amodb.apps.quality.tenant_security import set_postgres_tenant_context
+        from amodb.apps.workflow.models import ApprovalAssignment
+        payload = job.payload_json or {}
+        if not job.tenant_id:
+            raise ValueError("Workflow notifications require a tenant")
+        set_postgres_tenant_context(db, amo_id=job.tenant_id, user_id=str(job.created_by or "workflow-worker"))
+        notice = db.query(QMSNotification).filter(QMSNotification.id == UUID(payload["notification_id"]),
+            QMSNotification.amo_id == job.tenant_id).first()
+        if not notice:
+            return {"skipped": "NOTIFICATION_UNAVAILABLE"}
+        if payload.get("assignment_id") and not db.query(ApprovalAssignment.id).filter(
+            ApprovalAssignment.id == payload["assignment_id"], ApprovalAssignment.amo_id == job.tenant_id,
+            ApprovalAssignment.reviewer_user_id == notice.user_id, ApprovalAssignment.status == "PENDING").first():
+            return {"skipped": "ASSIGNMENT_NO_LONGER_PENDING"}
+        recipient = db.query(account_models.User).filter(account_models.User.id == notice.user_id,
+            account_models.User.amo_id == job.tenant_id, account_models.User.is_active.is_(True)).first()
+        if not recipient or not recipient.email:
+            return {"skipped": "RECIPIENT_UNAVAILABLE"}
+        log = mail.send_email(template_key=payload.get("template_key", "qms_approval_assigned"), recipient=recipient.email,
+            subject=payload.get("subject", "Quality workflow update"), context={"message": notice.message, "action_url": notice.action_url},
+            correlation_id=f"workflow-notification:{notice.id}", amo_id=job.tenant_id, db=db,
+            recipient_user_id=recipient.id, audit_context={"purpose": "workflow-notification", "notification_id": str(notice.id)})
+        if log.status == mail_models.EmailStatus.FAILED:
+            raise RuntimeError("Notification delivery failed; durable assignment is retained")
+        return {"email_log_id": str(log.id), "status": str(log.status.value)}
     if job.job_type == "PROVIDER_HEALTH_CHECK":
         return _process_provider_health(db, job)
     if job.job_type == "STRIPE_CREATE_CHECKOUT_SESSION":

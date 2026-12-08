@@ -50,6 +50,18 @@ def test_provider_is_off_by_default_and_never_calls_external_network(monkeypatch
     assert warning is None
 
 
+def test_document_metadata_alone_cannot_become_an_ai_answer(monkeypatch):
+    monkeypatch.setattr(assistant, "apply_tenant_db_context", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(assistant, "get_effective_settings", lambda *_args, **_kwargs: SimpleNamespace(enabled=True, allow_external_document_context=True))
+    class NoProvider:
+        def complete(self, *_args, **_kwargs):
+            raise AssertionError("Metadata cannot support document synthesis")
+    monkeypatch.setattr(assistant, "AIService", NoProvider)
+    answer, citations, warning = assistant._openai_synthesis(object(), tenant_id="tenant", user_id="user", query="What is the procedure?", sources=[{**_source(), "kind": "DOCUMENT"}])
+    assert answer is None and citations == []
+    assert "no readable text" in warning
+
+
 def test_external_provider_request_is_server_side_non_storing_and_citation_limited(monkeypatch) -> None:
     captured: dict = {}
     monkeypatch.setattr(assistant, "apply_tenant_db_context", lambda *_args, **_kwargs: None)

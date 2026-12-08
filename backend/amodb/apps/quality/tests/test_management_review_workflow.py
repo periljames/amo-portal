@@ -55,6 +55,11 @@ def client(monkeypatch, request):
     app.dependency_overrides[get_read_db] = db
     app.dependency_overrides[get_write_db] = db
     permissions = []
+    # This fixture isolates domain transition/evidence rules using temporary
+    # register tables. Persisted appointment/mandate checks have their own
+    # full-model integration contracts in test_effective_capability.
+    monkeypatch.setattr("amodb.apps.workforce.supervisor_governance.lock_organisation", lambda *a, **kw: None)
+    monkeypatch.setattr(review, "_review_decision_authority", lambda *a, **kw: {"code": "DOMAIN_TEST_FIXTURE"})
     monkeypatch.setattr(review, "assert_quality_permission", lambda db, ctx, permission: permissions.append(permission))
     monkeypatch.setattr(review, "set_postgres_tenant_context", lambda *args, **kwargs: None)
     monkeypatch.setattr(controlled, "assert_quality_permission", lambda db, ctx, permission: permissions.append(permission))

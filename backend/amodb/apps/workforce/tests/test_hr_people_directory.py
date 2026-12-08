@@ -164,12 +164,14 @@ def _seed_directory(db: Session) -> dict[str, str]:
     db.flush()
     db.add_all([
         account_models.UserGroupMember(
+            amo_id=amo_id,
             id=_id(),
             group_id=engineering_group_id,
             user_id=users["alice"].id,
             member_role="member",
         ),
         account_models.UserGroupMember(
+            amo_id=amo_id,
             id=_id(),
             group_id=engineering_group_id,
             user_id=users["brian"].id,

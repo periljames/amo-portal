@@ -48,6 +48,7 @@ class PermissionCode(str, Enum):
     OVERTIME_REQUEST = "overtime.request"
     OVERTIME_APPROVE = "overtime.approve"
     PAYROLL_EXPORT = "payroll.export"
+    WORKFORCE_MANAGE_PERMISSIONS = "workforce.manage_permissions"
     WORKFORCE_MANAGE_CONTRACTS = "workforce.manage_contracts"
     WORKFORCE_ASSIGN_PATTERNS = "workforce.assign_patterns"
     WORKFORCE_VIEW_SENSITIVE = "workforce.view_sensitive"

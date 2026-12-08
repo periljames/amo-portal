@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Expand, FileDiff, Maximize2, Minimize2 } from "lucide-react";
+import { ArrowLeft, FileDiff, Maximize2, Minimize2, SlidersHorizontal, X } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import DocumentationAssistantPanel from "./DocumentationAssistantPanel";
@@ -9,6 +9,7 @@ import PublicationInlineReferenceController from "./PublicationInlineReferenceCo
 import "./publicationReaderPost477Stability.css";
 import "./dmsReaderExperience.css";
 import "./publicationReaderHeaderConsolidation.css";
+import "./readerControlsResponsive.css";
 
 type ReaderExperienceMode = "standard" | "immersive";
 
@@ -25,6 +26,36 @@ export default function ManualReaderPage() {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const [fullscreen, setFullscreen] = useState(Boolean(document.fullscreenElement));
   const [fullscreenError, setFullscreenError] = useState("");
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    let timer: number | undefined;
+    const onScroll = (event: Event) => {
+      if (!(event.target instanceof Element) || !event.target.closest(".pdfv3-viewport")) return;
+      shell.classList.add("reader-is-scrolling");
+      setOptionsOpen(false);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => shell.classList.remove("reader-is-scrolling"), 700);
+    };
+    shell.addEventListener("scroll", onScroll, true);
+    return () => { shell.removeEventListener("scroll", onScroll, true); window.clearTimeout(timer); };
+  }, []);
+
+  useEffect(() => {
+    if (!optionsOpen) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOptionsOpen(false);
+      shellRef.current?.querySelector<HTMLButtonElement>(".reader-options-bubble")?.focus();
+    };
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Element && !event.target.closest(".publication-document-header, .reader-options-bubble")) setOptionsOpen(false);
+    };
+    document.addEventListener("keydown", close);
+    document.addEventListener("pointerdown", dismiss);
+    return () => { document.removeEventListener("keydown", close); document.removeEventListener("pointerdown", dismiss); };
+  }, [optionsOpen]);
 
   useEffect(() => {
     const update = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -60,17 +91,17 @@ export default function ManualReaderPage() {
 
   return <div
     ref={shellRef}
-    className={`dms-reader-shell dms-reader-shell--${mode}${fullscreen ? " dms-reader-shell--fullscreen" : ""}`}
+    className={`dms-reader-shell dms-reader-shell--${mode}${optionsOpen ? " reader-options-open" : ""}${fullscreen ? " dms-reader-shell--fullscreen" : ""}`}
     data-reader-mode={mode}
   >
+    <button type="button" className="reader-options-bubble" aria-controls="reader-options-panel" aria-label={optionsOpen ? "Close reading options" : "Reading options"} aria-expanded={optionsOpen} onClick={() => setOptionsOpen(value => !value)}>{optionsOpen ? <X size={19} /> : <SlidersHorizontal size={19} />}</button>
     {fullscreenError ? <div className="dms-reader-mode-error" role="alert">{fullscreenError}</div> : null}
     <PublicationsReaderPage headerUtilities={<div className="dms-reader-modebar" aria-label="Reader display mode">
       {workspaceCode ? <button type="button" onClick={() => navigate(`/maintenance/${encodeURIComponent(workspaceCode)}/document-control/library`)} title="Return to Document Control library"><ArrowLeft size={14} /><span>Library</span></button> : null}
       <div role="group" aria-label="Reading mode">
-        <button type="button" className={mode === "standard" ? "active" : ""} aria-pressed={mode === "standard"} onClick={() => setMode("standard")}><Expand size={14} /><span>Standard</span></button>
-        <button type="button" className={mode === "immersive" ? "active" : ""} aria-pressed={mode === "immersive"} onClick={() => setMode("immersive")}><Maximize2 size={14} /><span>Immersive</span></button>
+        <select aria-label="Reading mode" title="Reading mode" value={mode} onChange={(event) => setMode(event.target.value as ReaderExperienceMode)}><option value="standard">Standard</option><option value="immersive">Immersive</option></select>
         {params.manualId && params.revId ? <button type="button" onClick={openReview} title="Review changes against the available baseline"><FileDiff size={14} /><span>Review changes</span></button> : null}
-        <button type="button" className={fullscreen ? "active" : ""} aria-pressed={fullscreen} onClick={() => void toggleFullscreen()}>{fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}<span>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</span></button>
+        <button type="button" className={fullscreen ? "active" : ""} aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen reader"} title={fullscreen ? "Exit fullscreen" : "Fullscreen reader"} aria-pressed={fullscreen} onClick={() => void toggleFullscreen()}>{fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}<span>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</span></button>
       </div>
       {tenant ? <DocumentationAssistantPanel tenant={tenant} manualId={params.manualId} revisionId={params.revId} defaultOpen={assistantRequested} initialQuery={assistantQuery} initialMode="ASSIST" /> : null}
     </div>} />

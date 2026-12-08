@@ -46,7 +46,8 @@ def test_administrator_inherits_all_tenant_role_and_module_authority(delegated):
     assert set(permissions_for_user(db, user=user)) == ALL_PERMISSIONS
     assert all(has_permission(db, user=user, permission=code) for code in ALL_PERMISSIONS)
     assert set(capabilities_for_user(db, user)) == set(ALL_CAPABILITIES)
-    assert is_control_user(user) and is_accountable_approver(user) and is_decision_approver(user)
+    assert is_control_user(user) and is_accountable_approver(user)
+    assert is_decision_approver(user) is delegated
 
 
 @pytest.mark.parametrize("overrides", [
@@ -359,7 +360,9 @@ def test_denied_offboarding_does_not_block_other_tenant_plans(monkeypatch):
                              requested_by_user_id="requester", effective_on=date.today(), status="SCHEDULED")
              for index in (1, 2)]
     db = MagicMock()
-    db.query.return_value.filter.return_value.order_by.return_value.limit.return_value.with_for_update.return_value.all.return_value = plans
+    db.query.return_value.filter.return_value.order_by.return_value.limit.return_value.all.return_value = plans
+    db.query.return_value.filter.return_value.populate_existing.return_value.with_for_update.return_value.first.side_effect = plans
+    monkeypatch.setattr("amodb.apps.workflow.engine.reconcile_pending_approvals", lambda *a, **kw: 0)
     monkeypatch.setattr(offboarding_governance, "tenant_today", lambda *args, **kwargs: date.today())
     def execute(db, *, plan):
         if plan.id == "1":

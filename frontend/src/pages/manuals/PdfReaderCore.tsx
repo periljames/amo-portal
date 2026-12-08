@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { getPdfReaderCapabilities, type PdfReaderCapabilities } from "../../services/pdfReader";
+import { getPdfReaderCapabilities, PdfReaderRequestError, type PdfReaderCapabilities } from "../../services/pdfReader";
 import PdfReaderCoreV5, {
   type PdfReaderCoreProps,
   type PdfReaderNavigationRequest,
@@ -57,16 +57,15 @@ function readOnlyFallback(
   error: unknown,
   source?: PdfReaderCapabilities | null,
 ): PdfReaderCapabilities {
-  const detail = error instanceof Error && error.message.trim()
-    ? error.message.trim()
-    : "PDF form capabilities could not be verified";
+  void error;
   return {
     ...READ_ONLY_FALLBACK,
     page_count: source?.page_count || 0,
     reader_pdf_url: source?.reader_pdf_url || null,
     source_has_javascript: source?.source_has_javascript,
     javascript_policy: source?.javascript_policy,
-    unsupported_reason: `${detail}. The document remains available in read-only mode.`,
+    inspection_status: "REVIEW_REQUIRED",
+    unsupported_reason: "Interactive form features are unavailable. Contact Document Control if you need to complete this form.",
   };
 }
 
@@ -98,6 +97,7 @@ export default function PdfReaderCore(props: PdfReaderCoreProps) {
     cachedCapabilities ? cachedReadOnly(cachedCapabilities) : READ_ONLY_FALLBACK,
   );
   const [readerFileUrl, setReaderFileUrl] = useState<string | null>(null);
+  const [blockingError, setBlockingError] = useState("");
   const [offlineState, setOfflineState] = useState<"CHECKING" | "UNAVAILABLE" | "AVAILABLE" | "SAVING" | "ERROR">("CHECKING");
   const [offlineError, setOfflineError] = useState("");
   const [offlineDescriptor, setOfflineDescriptor] = useState<{
@@ -226,22 +226,26 @@ export default function PdfReaderCore(props: PdfReaderCoreProps) {
         return;
       }
 
+      // Offline reading uses the device/user/revision-bound encrypted source.
+      // Do not wait for a capability request that cannot succeed offline.
+      if (navigator.onLine === false) {
+        if (await mountLatestOffline()) return;
+        setOfflineError("This revision is not available offline on this device. Open it online first.");
+        await mount(READ_ONLY_FALLBACK, false);
+        return;
+      }
       const cached = cachedCapabilities;
       if (cached) {
-        // Cached capability metadata is useful for fast first paint, but the
-        // live server response must confirm its checksum before local bytes are
-        // selected.
-        await mount(cached, true, false);
-        if (!active || generationRef.current !== generation) return;
+        // Verify authority first, then mount the matching local source once.
+        // Mounting a remote URL here and a blob after verification decoded and
+        // rasterised the same document twice on every refresh.
         setCapabilities(cachedReadOnly(cached));
       }
-
-      if (!cached && navigator.onLine === false && await mountLatestOffline()) return;
 
       // Read-only PDF.js display does not depend on server form processing.
       // Scripting/eval/XFA are disabled in PDF_DOCUMENT_OPTIONS. Verified form
       // permissions and a sanitized replacement source arrive independently.
-      if (!sourceMountedRef.current) await mount(READ_ONLY_FALLBACK, false);
+      if (!cached && !sourceMountedRef.current) await mount(READ_ONLY_FALLBACK, false);
 
       try {
         const live = await getPdfReaderCapabilities(
@@ -297,11 +301,9 @@ export default function PdfReaderCore(props: PdfReaderCoreProps) {
               if (!active || generationRef.current !== generation) return;
               setOfflineState("AVAILABLE");
               setOfflineError("");
-              // The full immutable PDF is now encrypted in IndexedDB. Switch the
-              // live reader to client-local bytes without changing revision
-              // identity. PdfReaderCoreV4 preserves the active page/zoom across
-              // this source handoff.
-              await mount(live, true, true);
+              // Keep the current PDF.js document mounted. The encrypted source
+              // is used on the next open or an offline recovery; swapping URLs
+              // here needlessly rasterised all visible pages a second time.
             }).catch(() => {
               if (!active || generationRef.current !== generation) return;
               // Background warming is opportunistic. Range streaming remains
@@ -331,7 +333,15 @@ export default function PdfReaderCore(props: PdfReaderCoreProps) {
 
       } catch (error) {
         if (!active || generationRef.current !== generation) return;
-        if (!sourceMountedRef.current && await mountLatestOffline()) return;
+        if (error instanceof PdfReaderRequestError && (
+          [401, 403].includes(error.status)
+          || ["PDF_SOURCE_CHECKSUM_MISMATCH", "PDF_SOURCE_CHECKSUM_MISSING", "PDF_UNSAFE_ACTION", "PDF_INVALID"].includes(error.code)
+        )) {
+          setReaderFileUrl(null);
+          setBlockingError("This controlled revision could not be verified for reading. Contact Document Control.");
+          return;
+        }
+        if (await mountLatestOffline()) return;
         const fallback = readOnlyFallback(error, cached);
         setCapabilities(fallback);
         if (!sourceMountedRef.current) await mount(fallback, false);
@@ -344,6 +354,7 @@ export default function PdfReaderCore(props: PdfReaderCoreProps) {
       setOfflineDescriptor(null);
       setOfflineState("CHECKING");
       setOfflineError("");
+      setBlockingError("");
       setReaderFileUrl(null);
       revokeObjectUrl();
       void run();
@@ -396,11 +407,7 @@ export default function PdfReaderCore(props: PdfReaderCoreProps) {
     setOfflineError("");
     try {
       await deleteCachedPdfSource(identity, offlineDescriptor.sha256, offlineDescriptor.url);
-      if (objectUrlRef.current) {
-        URL.revokeObjectURL(objectUrlRef.current);
-        objectUrlRef.current = null;
-        setReaderFileUrl(capabilities.reader_pdf_url || props.fileUrl);
-      }
+      // Keep the in-memory blob usable until the open reader closes.
       setOfflineState("UNAVAILABLE");
     } catch (error) {
       setOfflineState("ERROR");
@@ -409,6 +416,7 @@ export default function PdfReaderCore(props: PdfReaderCoreProps) {
   }, [capabilities.reader_pdf_url, identity, offlineDescriptor, props.fileUrl]);
 
   const recoverOfflineAfterLoadError = useCallback(async () => {
+    if (blockingError) return;
     if (readerFileUrl?.startsWith("blob:")) return;
     const saved = await readLatestCachedPdfSource(identity);
     if (!saved) return;
@@ -430,7 +438,7 @@ export default function PdfReaderCore(props: PdfReaderCoreProps) {
       can_download_original: false,
     });
     setReaderFileUrl(localUrl);
-  }, [identity, readerFileUrl]);
+  }, [blockingError, identity, readerFileUrl]);
 
   useEffect(() => {
     const switchToOfflineSource = () => {
@@ -443,6 +451,10 @@ export default function PdfReaderCore(props: PdfReaderCoreProps) {
   useEffect(() => () => {
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
   }, []);
+
+  if (blockingError) {
+    return <section className="pdfv3-reader"><div className="pdfv3-notice" role="alert">{blockingError}</div></section>;
+  }
 
   if (!readerFileUrl) {
     return (

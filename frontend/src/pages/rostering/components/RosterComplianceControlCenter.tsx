@@ -34,7 +34,7 @@ import type {
   RosterWorkflowGateRead,
 } from "../../../types/rosteringCompliance";
 import { errorMessage, formatDateTime } from "../rosterUi";
-import { useWorkforcePermissions } from "../hooks/useWorkforcePermissions";
+import { useWorkforcePermissions } from "../../../hooks/useWorkforcePermissions";
 import { EmptyState, StatusPill } from "./RosterShell";
 import { SupervisorRosterConsentPanel } from "./RosterConsentWorkflows";
 

@@ -2,6 +2,9 @@
   --dc-bg: var(--surface, #f6f8fb);
   --dc-paper: var(--surface-elevated, #ffffff);
   --dc-ink: var(--text-primary, #172033);
+  --dc-surface: var(--dc-paper);
+  --dc-text: var(--dc-ink);
+  --dc-subtle: var(--dc-bg);
   --dc-muted: var(--text-secondary, #64748b);
   --dc-border: var(--border-subtle, #d8e0ea);
   --dc-accent: var(--accent-primary);
@@ -373,7 +376,7 @@ body[data-color-scheme="dark"] .dc-status--info { color: #93c5fd; }
   animation: dc-spin 0.8s linear infinite;
 }
 
-.dc-empty { flex-direction: column; }
+.dc-empty { flex-direction: column; min-height: 6rem; }
 .dc-empty strong { color: var(--dc-ink); font-size: var(--font-size-body); }
 .dc-empty p { max-width: 36rem; margin: -0.2rem 0 0; font-size: var(--font-size-caption); line-height: 1.5; }
 .dc-error { min-height: auto; justify-content: flex-start; text-align: left; border-style: solid; border-color: rgba(239, 68, 68, 0.48); }
@@ -543,3 +546,63 @@ body[data-color-scheme="dark"] .dc-form__error { color: #fca5a5; }
 @media (prefers-reduced-motion: reduce) {
   .dc-loading > span { animation-duration: 1.8s; }
 }
+
+.dc-document-options { position: relative; }
+.dc-document-options > summary { cursor: pointer; }
+.dc-document-options > div {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 90;
+  display: grid; gap: 6px; padding: 10px; width: min(280px, 82vw);
+  background: var(--dc-paper); border: 1px solid var(--dc-border); border-radius: 10px;
+  box-shadow: 0 12px 30px rgb(0 0 0 / .2);
+}
+.dc-document-options > div > .dc-button { justify-content: flex-start; }
+.dc-flow-guide__details > summary { cursor: pointer; color: var(--dc-muted); font-size: .8rem; }
+.dc-flow-guide__details[open] > summary { margin-bottom: 10px; }
+
+.dc-secondary-controls { border: 1px solid var(--dc-border); border-radius: 10px; padding: 12px; }
+.dc-secondary-controls > summary { cursor: pointer; font-weight: 600; color: var(--dc-ink); }
+.dc-secondary-controls[open] > summary { margin-bottom: 12px; }
+
+/* Use the workspace palette for legacy document badges and selected tabs. */
+.dc-workspace .dms-document__code,
+.dc-workspace .dms-document__tabs button.active,
+.dc-workspace .dms-document__tabs button:hover {
+  background: var(--dc-subtle);
+  color: var(--dc-ink);
+}
+.publications-upload-dialog {
+  --dc-paper: var(--surface-elevated, #fff);
+  --dc-ink: var(--text-primary, #17212b);
+  --dc-muted: var(--text-secondary, #526071);
+  --dc-border: var(--border-subtle, #d8dee7);
+  color: var(--dc-ink);
+  overflow-y: auto;
+  width: min(760px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: 90dvh;
+  border: 1px solid var(--dc-border);
+  border-radius: 12px;
+  background: var(--dc-paper);
+}
+.publications-upload-backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(7 12 22 / 58%);
+  z-index: 1500;
+}
+.publications-upload-dialog > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 16px;
+  padding: 18px;
+  border-bottom: 1px solid var(--dc-border);
+}
+.publications-upload-dialog > header h2 { margin: 0; font-size: 1.1rem; }
+.publications-upload-dialog > header p { margin: 6px 0 0; color: var(--dc-muted); font-size: .82rem; }
+.dc-workspace__nav:has(.dc-document-options) { overflow: visible; flex-wrap: wrap; }
+.dc-workspace__nav .dc-document-options > div { left: auto; right: 0; }
+.dms-document__tabs > select { min-height: 34px; margin-left: auto; border: 0; border-radius: 6px; background: var(--dc-paper); color: var(--dc-ink); padding: 0 8px; font: inherit; }
+.dc-workspace .dms-document { align-content: start; grid-auto-rows: max-content; }

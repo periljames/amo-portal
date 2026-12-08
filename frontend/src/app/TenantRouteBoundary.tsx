@@ -1,8 +1,9 @@
 import { getFirstAccessibleModuleRoute } from "../utils/roleAccess";
 import { userBelongsToTenant } from "../utils/tenantAccess";
 import { userHasQmsRolePermission } from "./routeGuards";
+import { buildPortalNavigation, flattenPortalNavigation } from "./portalRouteManifest";
 import React, { useEffect, useMemo, useState } from "react";
-import { Navigate, useLocation } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 
 import {
   getCachedUser,
@@ -22,6 +23,8 @@ import {
   isDepartmentId,
   type DepartmentId,
 } from "../utils/departmentAccess";
+
+const DepartmentLayout = React.lazy(() => import("../components/Layout/DepartmentLayout"));
 
 const DEPARTMENT_SEGMENTS = new Set<DepartmentId>([
   "planning",
@@ -80,7 +83,8 @@ const TenantRouteBoundary: React.FC<{ children: React.ReactNode }> = ({ children
   const isAdminRoute = isTenantRoute && routeParts[2] === "admin";
   const cachedAdminState = routeTenant ? readCachedAdminProfileState(routeTenant) : null;
   const [adminState, setAdminState] = useState<AdminProfileState | null>(cachedAdminState);
-  const [adminStateResolved, setAdminStateResolved] = useState(Boolean(cachedAdminState));
+  const [adminStateResolved, setAdminStateResolved] = useState(Boolean(cachedAdminState && (!cachedAdminState.active || cachedAdminState.capability_codes)));
+  const [adminStateError, setAdminStateError] = useState(false);
 
   useEffect(() => {
     if (!isTenantRoute || isPublicRoute || !currentUser || !userBelongsToTenant(currentUser, routeTenant)) {
@@ -90,6 +94,7 @@ const TenantRouteBoundary: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     let active = true;
+    setAdminStateError(false);
     const applyState = (state: AdminProfileState) => {
       if (!active) return;
       setAdminState(state);
@@ -97,7 +102,7 @@ const TenantRouteBoundary: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     const cached = readCachedAdminProfileState(routeTenant);
-    if (cached) applyState(cached);
+    if (cached && (!cached.active || cached.capability_codes)) applyState(cached);
     else setAdminStateResolved(false);
 
     const unsubscribe = onAdminProfileChange(({ amoCode, userId, state }) => {
@@ -107,7 +112,7 @@ const TenantRouteBoundary: React.FC<{ children: React.ReactNode }> = ({ children
 
     fetchAdminProfileState(routeTenant)
       .then(applyState)
-      .catch(() => applyState({ eligible: false, active: false }));
+      .catch(() => { if (active) { setAdminStateError(true); setAdminStateResolved(true); } });
 
     return () => {
       active = false;
@@ -132,14 +137,18 @@ const TenantRouteBoundary: React.FC<{ children: React.ReactNode }> = ({ children
   const normalAllowed = getAllowedDepartments(operationalUser, assigned).filter(
     (department): department is Exclude<DepartmentId, "admin"> => department !== "admin",
   );
-  const allowed = normalAllowed;
+  const adminActive = adminState?.active && adminState.eligible && adminState.tenant_id === currentUser.amo_id;
+  const allowed = adminActive ? [...DEPARTMENT_SEGMENTS].filter(department => department !== "admin") : normalAllowed;
   const home = getFirstAccessibleModuleRoute(canonicalTenant, currentUser, assigned);
-  if (isAdminRoute && !adminStateResolved) {
+  if (!adminStateResolved) {
     return (
       <div className="page-loading" role="status" aria-live="polite">
-        <div className="page-loading__card">Confirming Admin profile…</div>
+        <div className="page-loading__card">Confirming tenant access…</div>
       </div>
     );
+  }
+  if (adminStateError && !userHasQmsRolePermission(currentUser, "qms.dashboard.view") && (isAdminRoute || routeParts[2] === "quality" || routeParts[2] === "qms")) {
+    return <div className="page-loading" role="alert"><div className="page-loading__card">Tenant access could not be verified. <button type="button" onClick={() => window.location.reload()}>Retry access check</button></div></div>;
   }
 
   if (routeParts.length === 2) return <Navigate to={home} replace />;
@@ -152,6 +161,17 @@ const TenantRouteBoundary: React.FC<{ children: React.ReactNode }> = ({ children
   }
 
   if ((routeParts[2] === "quality" || routeParts[2] === "qms") && !userHasQmsRolePermission(currentUser, "qms.dashboard.view")) {
+    if (allowed.includes("quality")) {
+      const destinations = flattenPortalNavigation(buildPortalNavigation({ amoCode: canonicalTenant, user: currentUser, activeDepartment: "quality" }))
+        .filter(item => item.id !== "home" && !item.children?.length);
+      // Module entry is available without elevation. Each operational screen
+      // and API still requires its own server-issued capability.
+      if (routeParts.length > 3 && destinations.some(item => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`))) return <>{children}</>;
+      return <React.Suspense fallback={<div role="status">Opening QMS…</div>}><DepartmentLayout amoCode={canonicalTenant} activeDepartment="quality"><section className="page-section"><h1>QMS</h1>
+        {destinations.length ? <><p>Choose an available Quality workspace.</p><ul>{destinations.map(item => <li key={item.id}><Link to={item.path}>{item.label}</Link></li>)}</ul></>
+          : <><p>Your account can open QMS, but has no operational Quality permissions assigned.</p><p>Ask your tenant administrator to assign a Quality access profile for your responsibilities.</p></>}
+      </section></DepartmentLayout></React.Suspense>;
+    }
     const fallback = `/maintenance/${encodeURIComponent(canonicalTenant)}/profile`;
     return <Navigate to={home.endsWith("/quality") ? fallback : home} replace />;
   }

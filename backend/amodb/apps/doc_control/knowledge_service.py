@@ -24,7 +24,8 @@ from .workspace_service import can_read_manual, get_profile
 
 INDEX_VERSION = 1
 RECORD_ROOT = Path(os.getenv("DOCUMENT_RECORD_DIR", "uploads/documentation-records")).resolve()
-CODE_CANDIDATE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2,10}(?:[\s./_-]*\d{1,6})(?:[\s./_-]+[A-Z0-9]{1,10})?)(?![A-Za-z0-9])")
+# A code may contain a separator, but never TOC dot leaders or a line break.
+CODE_CANDIDATE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2,10}[ \t]*(?:[./_-][ \t]*)?\d{1,6}(?:[ \t]*[./_-][ \t]*[A-Z0-9]{1,10})?)(?![A-Za-z0-9])")
 
 NODE_TYPES = {
     "ROOT",

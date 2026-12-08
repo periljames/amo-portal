@@ -253,7 +253,8 @@
 
 @media (max-width: 760px) {
   .qms-assurance-room { padding: 12px; gap: 12px; }
-  .qms-assurance-room__header { padding: 18px; }
+  .qms-assurance-room__header { padding: 18px; grid-template-columns: 1fr; }
+  .qms-assurance-room__header-actions { justify-self: start; justify-content: flex-start; max-width: 100%; }
 
 
   .qms-assurance-room__summary,
@@ -278,6 +279,6 @@ body[data-color-scheme="dark"] .qms-assurance-room,
 
 @media (max-width: 600px) {
   .qms-assurance-room__header { gap: 12px; padding: 14px; }
-  .qms-assurance-room__header-actions { flex-direction: column; align-items: flex-end; }
+  .qms-assurance-room__header-actions { align-items: center; }
   .qms-assurance-room__source small { display: none; }
 }

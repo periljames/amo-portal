@@ -200,7 +200,7 @@ _DEFINITIONS = (
     ),
     AccountRoleDefinition(
         "QUALITY_SUPPORT_OFFICER", "Quality Support Officer", "OPERATIONAL",
-        "Administrative quality support without audit, finding-approval or closure authority.",
+        "Performs Quality Officer operations: audits, findings, corrective actions and reporting.",
     ),
     AccountRoleDefinition(
         "SAFETY_OFFICER", "Safety Officer", "OPERATIONAL",

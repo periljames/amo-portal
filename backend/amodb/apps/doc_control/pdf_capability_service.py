@@ -203,8 +203,7 @@ def inspect_pdf_capabilities_bytes(content: bytes) -> PdfInspection:
             str(source_path),
             str(result_path),
         ]
-        env = dict(os.environ)
-        env["PYTHONNOUSERSITE"] = "1"
+        env = base.pdf_worker_environment()
         try:
             completed = subprocess.run(
                 command,

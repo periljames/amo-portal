@@ -40,7 +40,7 @@ class EmailLog(Base):
     subject = Column(String(255), nullable=False)
     template_key = Column(String(128), nullable=False, index=True)
     status = Column(
-        SAEnum(EmailStatus, name="email_status_enum", native_enum=False),
+        SAEnum(EmailStatus, name="email_status_enum", native_enum=False, length=32),
         nullable=False,
         index=True,
     )

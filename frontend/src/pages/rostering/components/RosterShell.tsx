@@ -15,7 +15,7 @@ import {
 import DepartmentLayout from "../../../components/Layout/DepartmentLayout";
 import { getCachedUser } from "../../../services/auth";
 import { canViewFeature, type ModuleFeature } from "../../../utils/roleAccess";
-import { useWorkforcePermissions } from "../hooks/useWorkforcePermissions";
+import { useWorkforcePermissions } from "../../../hooks/useWorkforcePermissions";
 import "../../../styles/rostering-workforce.css";
 import "../../../styles/rostering-workforce-layout.css";
 import "./roster-shell-ux.css";
@@ -41,7 +41,6 @@ type NavItem = {
 const PRIMARY_NAV: NavItem[] = [
   { suffix: "dashboard", label: "Command", icon: Gauge, feature: "rostering.dashboard" },
   { suffix: "calendar", label: "Planner", icon: CalendarDays, feature: "rostering.calendar" },
-  { suffix: "settings?section=workforce", label: "Workforce", icon: Building2, requiredPermissions: ["workforce.view_sensitive"] },
   { suffix: "my-roster", label: "My duty", icon: ClipboardCheck, feature: "rostering.my-roster" },
 ];
 
@@ -74,11 +73,8 @@ export function RosterShell({ title, eyebrow, description, actions, children, co
   };
 
   const isSpecialActive = (item: NavItem) => {
-    if (item.label === "Workforce") {
-      return location.pathname.endsWith("/rostering/settings") && selectedSection === "workforce";
-    }
     if (item.label === "Setup") {
-      return location.pathname.endsWith("/rostering/settings") && selectedSection !== "workforce";
+      return location.pathname.endsWith("/rostering/settings");
     }
     return location.pathname.endsWith(`/rostering/${item.suffix.split("?", 1)[0]}`);
   };

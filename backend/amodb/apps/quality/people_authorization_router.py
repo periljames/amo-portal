@@ -33,6 +33,7 @@ from .tenant_security import (
     has_quality_permission,
     require_quality_permission,
     require_quality_write_permission,
+    write_tenant_context,
     set_postgres_tenant_context,
 )
 
@@ -1296,6 +1297,13 @@ def submit_authorization_case(
     return {"status": row.status, "readiness": readiness}
 
 
+def _require_personnel_decision(db, ctx, subject_user_id, capability):
+    from .audit_programme_approval import actor
+    from ..accounts.decision_authority import require_subject_authority
+    return require_subject_authority(db, user=actor(db, ctx), capability=capability,
+                                     subject_user_id=subject_user_id, entity_type="PERSONNEL_AUTHORIZATION")
+
+
 def _record_privilege_decision(
     db: Session,
     *,
@@ -1548,13 +1556,14 @@ def _activate_case_authorization(
 def decide_authorization_case(
     case_id: str,
     payload: AuthorizationCaseDecisionCreate,
-    ctx: TenantContext = Depends(require_quality_write_permission("qms.authorization.approve")),
+    ctx: TenantContext = Depends(write_tenant_context),
     db: Session = Depends(get_write_db),
 ) -> dict[str, Any]:
     if not payload.confirmed:
         raise HTTPException(status_code=422, detail="Final authorization decisions require explicit confirmation.")
     set_postgres_tenant_context(db, amo_id=ctx.amo_id, user_id=ctx.user_id)
     row = _case(db, amo_id=ctx.amo_id, case_id=case_id, lock=True)
+    _require_personnel_decision(db, ctx, row.user_id, "qms.authorization.approve")
     if row.status in TERMINAL_CASE_STATUSES:
         raise HTTPException(status_code=409, detail="This authorization case already has a final decision.")
     previous = row.status
@@ -1682,13 +1691,14 @@ def decide_authorization_case(
 def authorization_lifecycle_decision(
     privilege_id: str,
     payload: LifecycleDecisionCreate,
-    ctx: TenantContext = Depends(require_quality_write_permission("qms.authorization.approve")),
+    ctx: TenantContext = Depends(write_tenant_context),
     db: Session = Depends(get_write_db),
 ) -> dict[str, Any]:
     if not payload.confirmed:
         raise HTTPException(status_code=422, detail="Authorization lifecycle decisions require explicit confirmation.")
     set_postgres_tenant_context(db, amo_id=ctx.amo_id, user_id=ctx.user_id)
     privilege = _privilege(db, amo_id=ctx.amo_id, privilege_id=privilege_id, lock=True)
+    _require_personnel_decision(db, ctx, privilege.user_id, "qms.authorization.approve")
     rule = _rule(db, amo_id=ctx.amo_id, rule_id=str(privilege.rule_id))
     before = _privilege_snapshot(privilege, rule)
     current = privilege.status
@@ -1786,13 +1796,14 @@ def list_authorization_reviews(
 def create_authorization_review(
     privilege_id: str,
     payload: AuthorizationReviewCreate,
-    ctx: TenantContext = Depends(require_quality_write_permission("qms.authorization.review")),
+    ctx: TenantContext = Depends(write_tenant_context),
     db: Session = Depends(get_write_db),
 ) -> dict[str, Any]:
     if not payload.confirmed:
         raise HTTPException(status_code=422, detail="Periodic authorization reviews require explicit confirmation.")
     set_postgres_tenant_context(db, amo_id=ctx.amo_id, user_id=ctx.user_id)
     privilege = _privilege(db, amo_id=ctx.amo_id, privilege_id=privilege_id, lock=True)
+    _require_personnel_decision(db, ctx, privilege.user_id, "qms.authorization.review")
     rule = _rule(db, amo_id=ctx.amo_id, rule_id=str(privilege.rule_id))
     user = _person(db, amo_id=ctx.amo_id, user_id=str(privilege.user_id))
     before = _privilege_snapshot(privilege, rule)
@@ -1849,6 +1860,7 @@ def _create_controlled_exemption(
     case_id: str | None = None,
     privilege: QualityPrivilege | None = None,
 ) -> QualityControlledExemption:
+    _require_personnel_decision(db, ctx, person_user_id, "qms.authorization.exemption.approve")
     if not payload.confirmed:
         raise HTTPException(status_code=422, detail="Controlled exemptions require explicit final confirmation.")
     if payload.expires_on < payload.effective_from:
@@ -1923,7 +1935,7 @@ def _create_controlled_exemption(
 def create_case_controlled_exemption(
     case_id: str,
     payload: ControlledExemptionCreate,
-    ctx: TenantContext = Depends(require_quality_write_permission("qms.authorization.exemption.approve")),
+    ctx: TenantContext = Depends(write_tenant_context),
     db: Session = Depends(get_write_db),
 ) -> dict[str, Any]:
     set_postgres_tenant_context(db, amo_id=ctx.amo_id, user_id=ctx.user_id)
@@ -1957,7 +1969,7 @@ def create_case_controlled_exemption(
 def create_authorization_controlled_exemption(
     privilege_id: str,
     payload: ControlledExemptionCreate,
-    ctx: TenantContext = Depends(require_quality_write_permission("qms.authorization.exemption.approve")),
+    ctx: TenantContext = Depends(write_tenant_context),
     db: Session = Depends(get_write_db),
 ) -> dict[str, Any]:
     set_postgres_tenant_context(db, amo_id=ctx.amo_id, user_id=ctx.user_id)
@@ -1978,7 +1990,7 @@ def create_authorization_controlled_exemption(
 def revoke_controlled_exemption(
     exemption_id: str,
     payload: ControlledExemptionRevoke,
-    ctx: TenantContext = Depends(require_quality_write_permission("qms.authorization.exemption.approve")),
+    ctx: TenantContext = Depends(write_tenant_context),
     db: Session = Depends(get_write_db),
 ) -> dict[str, Any]:
     if not payload.confirmed:
@@ -1995,6 +2007,7 @@ def revoke_controlled_exemption(
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Controlled exemption not found.")
+    _require_personnel_decision(db, ctx, row.person_user_id, "qms.authorization.exemption.approve")
     if row.status != "ACTIVE":
         raise HTTPException(status_code=409, detail="Only an active controlled exemption can be revoked.")
     before = _exemption_dict(row)

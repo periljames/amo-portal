@@ -7771,3 +7771,23 @@ body[data-color-scheme="dark"] :where(
     font-size: 0.5rem !important;
   }
 }
+
+/* Resolve legacy feature palettes from the active light/dark theme. */
+body {
+  --surface-page: var(--surface-elevated);
+  --surface-raised: var(--surface-elevated);
+  --surface-standard: var(--surface);
+  --surface-muted: var(--surface-soft);
+  --text: var(--text-primary);
+  --text-muted: var(--text-secondary);
+  --border-color: var(--border-subtle);
+  --color-primary: var(--accent-primary);
+  --accent: var(--accent-primary);
+  --accent-color: var(--accent-primary);
+  --paper: var(--surface-elevated);
+  --ink: var(--text-primary);
+}
+
+.admin-setup-links { display:flex; flex-wrap:wrap; gap:12px; }
+.workforce-governance .wr-eyebrow { display:none; }
+.workforce-governance label>span { text-transform:none; letter-spacing:normal; }

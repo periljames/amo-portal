@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import Field
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, text, String
 from sqlalchemy.orm import Session
 
 from amodb.database import get_read_db, get_write_db
@@ -71,10 +71,95 @@ def _source_row(db, ctx, source, record_id):
     return row
 
 
+def _reconcile_approvals(db, ctx):
+    from ..workflow.engine import reconcile_pending_approvals
+    reconcile_pending_approvals(db, amo_id=ctx.amo_id)
+    db.commit()
+    set_postgres_tenant_context(db, amo_id=ctx.amo_id, user_id=ctx.user_id)
+
+
+def _assigned_approvals(db, ctx, *, offset=0, q="", due="all", sort="priority"):
+    from ..workflow.models import ApprovalAssignment, ApprovalInstance, WorkflowPolicy
+    from datetime import datetime, timezone
+    query = db.query(ApprovalAssignment, ApprovalInstance, WorkflowPolicy).join(
+        ApprovalInstance, ApprovalInstance.id == ApprovalAssignment.instance_id).join(
+        WorkflowPolicy, WorkflowPolicy.id == ApprovalInstance.policy_id).filter(
+        ApprovalAssignment.amo_id == ctx.amo_id, ApprovalInstance.amo_id == ctx.amo_id,
+        WorkflowPolicy.amo_id == ctx.amo_id, ApprovalAssignment.reviewer_user_id == ctx.user_id,
+        ApprovalAssignment.status == "PENDING", ApprovalInstance.status == "OPEN")
+    if q:
+        query = query.filter(ApprovalInstance.entity_id.ilike(f"%{q}%") | ApprovalInstance.record_context.cast(String).ilike(f"%{q}%"))
+    from ..workforce.hr_people_directory import _today
+    today = _today(db, amo_id=ctx.amo_id)
+    from sqlalchemy import func
+    if due == "undated":
+        query = query.filter(ApprovalAssignment.due_at.is_(None))
+    elif due == "today":
+        query = query.filter(func.date(ApprovalAssignment.due_at) == today)
+    elif due == "next-seven":
+        query = query.filter(func.date(ApprovalAssignment.due_at).between(today, today + timedelta(days=7)))
+    total = query.count()
+    ordering = [ApprovalAssignment.due_at.asc().nullslast(), ApprovalAssignment.id]
+    if sort == "title":
+        ordering.insert(0, ApprovalInstance.record_context["title"].as_string().asc())
+    rows = query.order_by(*ordering).offset(offset).limit(30).all()
+    items = []
+    for assignment, instance, policy in rows:
+        stage = policy.definition["stages"][assignment.stage_index]
+        items.append({"id": assignment.id, "source": "approvals", "source_label": stage["label"],
+            "record_id": instance.entity_id, "title": instance.record_context.get("title", instance.entity_id),
+            "status": "AWAITING_DECISION", "updated_at": instance.updated_at, "due_date": assignment.due_at,
+            "route": instance.record_context.get("route"), "watching": False, "scope": "ASSIGNED_REVIEW",
+            "next_action": "Review the submitted revision in its source record",
+            "workflow_id": instance.id, "revision": instance.revision, "stage": stage["key"],
+            "submitter_user_id": instance.submitted_by_user_id, "reviewer_user_id": assignment.reviewer_user_id,
+            "authority_reason": assignment.authority_snapshot, "available_actions": ["OPEN_SOURCE"]})
+    return {"items": items, "total": total, "offset": offset, "limit": 30, "source_errors": [], "view": "approvals"}
+
+
+@router.get("/workspace-context")
+def workspace_context(ctx: TenantContext = Depends(resolve_tenant_context), db: Session = Depends(get_write_db)):
+    from ..workforce.supervisor_governance import organisation_snapshot
+    from ..accounts import access_control
+    from ..accounts.authority_models import DecisionAuthority
+    from ..workflow.models import ApprovalAssignment, ApprovalInstance
+    from datetime import datetime, timezone
+    _context(db, ctx)
+    _reconcile_approvals(db, ctx)
+    snapshot = organisation_snapshot(db, amo_id=ctx.amo_id)
+    user = snapshot.users.get(ctx.user_id)
+    if not user:
+        raise HTTPException(403, "An active tenant appointee is required")
+    user._admin_profile_elevated = ctx.admin_view
+    appointments = snapshot.by_user[ctx.user_id]
+    direct_reports = snapshot.reports(ctx.user_id)
+    codes = access_control.capability_codes_for_user(db, user=user, include_admin_authority=False)
+    levels = {snapshot.positions[str(row.position_id)].management_level for row in appointments}
+    workspaces = ["personal"]
+    if ctx.admin_view or "SUPERVISOR" in levels or "MANAGER" in levels or direct_reports:
+        workspaces.append("manager")
+    if ctx.admin_view or "EXECUTIVE" in levels:
+        workspaces.append("executive")
+    pending = db.query(ApprovalAssignment.id).filter(ApprovalAssignment.amo_id == ctx.amo_id,
+        ApprovalAssignment.reviewer_user_id == ctx.user_id, ApprovalAssignment.status == "PENDING").count()
+    submitted = db.query(ApprovalInstance.id).filter(ApprovalInstance.amo_id == ctx.amo_id,
+        ApprovalInstance.submitted_by_user_id == ctx.user_id, ApprovalInstance.status.in_(["OPEN", "BLOCKED"])).count()
+    manager = snapshot.direct_manager(ctx.user_id)
+    return {"user_id": ctx.user_id, "workspaces": workspaces, "capability_codes": codes,
+        "pending_decisions": pending, "awaiting_approval": submitted,
+        "manager": {"user_id": manager.manager_user_id, "status": manager.code},
+        "appointments": [{"id": row.id, "position_id": row.position_id,
+            "title": snapshot.positions[str(row.position_id)].canonical_title, "org_unit_id": row.org_unit_id,
+            "base_station_id": row.base_station_id, "effective_from": row.effective_from,
+            "effective_to": row.effective_to} for row in appointments],
+        "team": [{"user_id": uid, "name": snapshot.users[uid].full_name} for uid in direct_reports]}
+
+
 @router.get("/summary")
-def inbox_summary(ctx: TenantContext = Depends(resolve_tenant_context), db: Session = Depends(get_read_db)):
+def inbox_summary(ctx: TenantContext = Depends(resolve_tenant_context), db: Session = Depends(get_write_db)):
     """Count authorised work without loading all rows or claiming group approvals are individually assigned."""
     _context(db, ctx)
+    _reconcile_approvals(db, ctx)
     counts = {"assigned_to_me": 0, "approvals": 0, "overdue": 0, "completed": 0}
     errors = []
     for key, spec in SOURCES.items():
@@ -95,11 +180,7 @@ def inbox_summary(ctx: TenantContext = Depends(resolve_tenant_context), db: Sess
                 status = "UPPER(CAST(status AS TEXT))"
                 due = next((name for name in spec["due"] if name in columns), None)
                 overdue = f"DATE({due}) < CURRENT_DATE" if due else "1=0"
-                approval = (
-                    f"{status} IN (" + ",".join(f"'{value}'" for value in spec["approval_statuses"]) + ")"
-                    if spec.get("approval_permission") and has_quality_permission(db, ctx, spec["approval_permission"])
-                    else "1=0"
-                )
+                approval = "1=0"  # Only durable reviewer assignments count as approvals.
                 def count_when(condition: str) -> str:
                     return f"COALESCE(SUM(CASE WHEN {condition} THEN 1 ELSE 0 END), 0)"
                 where = "amo_id=:amo" + (" AND deleted_at IS NULL" if "deleted_at" in columns else "")
@@ -115,6 +196,7 @@ def inbox_summary(ctx: TenantContext = Depends(resolve_tenant_context), db: Sess
                     counts[name] += int(values[name] or 0)
         except Exception:
             errors.append({"source": spec["label"], "message": "This source could not be counted."})
+    counts["approvals"] = _assigned_approvals(db, ctx)["total"]
     return {**counts, "source_errors": errors}
 
 
@@ -214,8 +296,11 @@ def delete_saved_work_view(
 
 @router.get("/{view}")
 def inbox(view: Literal["assigned-to-me", "approvals", "overdue", "watching", "completed"], q: str = Query("", max_length=80), source: str = Query("", max_length=40), due: Literal["all", "today", "next-seven", "undated"] = Query("all"), sort: Literal["priority", "title"] = Query("priority"), offset: int = Query(0, ge=0, le=100000),
-          ctx: TenantContext = Depends(resolve_tenant_context), db: Session = Depends(get_read_db)):
+          ctx: TenantContext = Depends(resolve_tenant_context), db: Session = Depends(get_write_db)):
     _context(db, ctx)
+    if view == "approvals":
+        _reconcile_approvals(db, ctx)
+        return _assigned_approvals(db, ctx, offset=offset, q=q, due=due, sort=sort)
     if source and source not in SOURCES:
         raise HTTPException(422, "Choose a supported Quality source.")
     watches = _watches(db, ctx)

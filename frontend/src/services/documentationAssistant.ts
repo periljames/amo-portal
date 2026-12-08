@@ -1,8 +1,8 @@
 import { authHeaders } from "./auth";
-import { apiPost } from "./crs";
+import { apiRequest } from "./apiClient";
 import type { DocumentationNodeType } from "./documentation";
 
-export type DocumentationAssistMode = "SEARCH" | "ASSIST" | "NAVIGATE";
+export type DocumentationAssistMode = "SEARCH" | "ASSIST" | "NAVIGATE" | "REVIEW";
 
 export type DocumentationAssistSource = {
   id: string;
@@ -67,9 +67,13 @@ export async function assistDocumentation(
   tenant: string,
   payload: DocumentationAssistRequest,
 ): Promise<DocumentationAssistResponse> {
-  return apiPost<DocumentationAssistResponse>(
+  return apiRequest<DocumentationAssistResponse>(
     `/doc-control/workspace/t/${tenantPath(tenant)}/knowledge/assist`,
-    payload,
-    { headers: authHeaders({ "Content-Type": "application/json" }) },
+    {
+      method: "POST", body: JSON.stringify(payload),
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      timeoutMs: 90000, cache: "no-store",
+      offline: { cache: false, queueMutation: false, allowStaleFallback: false },
+    },
   );
 }

@@ -105,13 +105,14 @@ def test_forms_remain_script_disabled_and_controlled_outputs_are_preserved() -> 
         assert label in source
 
 
-def test_zoom_is_client_scaled_without_rerasterizing_mounted_pages() -> None:
+def test_zoom_transforms_immediately_then_sharpens_after_settling() -> None:
     source = _source(CORE)
     styles = _source(STYLES)
 
     assert "const [ready, setReady] = useState(false)" in source
-    assert "const [rasterWidth] = useState" in source
-    assert "setRasterWidth" not in source
+    assert "const [rasterWidth, setRasterWidth] = useState" in source
+    assert "window.setTimeout(() => setRasterWidth" in source
+    assert "active ? 160 : 320" in source
     assert "pdfv3-zoom-snapshot" not in source
     assert "data-client-raster-width" in source
     assert 'willChange: "transform"' in source
@@ -132,7 +133,9 @@ def test_docx_layout_uses_cached_office_pdf_derivative_and_safe_fallback() -> No
     fast_reader = _source(FAST_READER)
 
     assert '"--convert-to"' in renderer
-    assert '"pdf:writer_pdf_Export"' in renderer
+    assert '"pdf:writer_pdf_Export:"' in renderer
+    assert '"UseLosslessCompression"' in renderer
+    assert '"ReduceImageResolution"' in renderer
     assert "office_layout_pdf_path" in renderer
     assert "os.replace(output, target)" in renderer
     assert "OFFICE_NORMALIZED_CACHE_DIR" in renderer

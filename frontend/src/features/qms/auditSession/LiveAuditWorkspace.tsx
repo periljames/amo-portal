@@ -3,6 +3,7 @@ import QuestionAuditHistory from "./QuestionAuditHistory";
 import { readFieldworkJournal, saveFieldworkJournal } from "../../../services/qmsFieldworkJournal";
 import QuestionEvidenceCapture from "./QuestionEvidenceCapture";
 import AuditWorkspaceDetails from "./AuditWorkspaceDetails";
+import QualityAssistant from "../../../components/QMS/QualityAssistant";
 import AuditFieldworkHeader from "./AuditFieldworkHeader";
 import { portalScrollBehavior } from "../../../utils/portalMotion";
 import AuditChecklistToolbar from "./AuditChecklistToolbar";
@@ -1435,6 +1436,7 @@ const LiveAuditWorkspace: React.FC<Props> = ({ amoCode, auditKey }) => {
           </details>
         </aside>
       <AuditWorkspaceDetails pendingChecks={!fieldworkComplete ? completionBlockers.length : 0}>
+      <QualityAssistant amoCode={amoCode} auditId={auditId} />
       <details className="qms-live-audit-focus__schedule">
         <summary>Planned window: {auditQuery.data.planned_start?.slice(0, 10) || "Not scheduled"} {auditQuery.data.planned_start_time?.slice(0, 5) || ""} – {auditQuery.data.planned_end?.slice(0, 10) || ""} {auditQuery.data.planned_end_time?.slice(0, 5) || ""} <span>Schedule details <ChevronDown size={13} /></span></summary>
         <p>Entry is controlled by issued preparation and audit readiness. The planned time does not lock this workspace.</p>

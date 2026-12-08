@@ -13,6 +13,8 @@ class AIFeatureDefinition:
 FEATURES = (
     AIFeatureDefinition("CONNECTIVITY_TEST", "Connectivity test", "administration"),
     AIFeatureDefinition("AUDIT_FINDING_ASSISTANT", "Audit finding assistant", "audit"),
+    AIFeatureDefinition("AUDIT_PLANNING", "Audit planning assistant", "audit_programme"),
+    AIFeatureDefinition("AUDIT_REPORT_DRAFT", "Audit report drafting", "audit"),
     AIFeatureDefinition("CAPA_DRAFTING", "CAPA drafting", "corrective_action"),
     AIFeatureDefinition("REGULATORY_COMPARISON", "Regulatory comparison", "document"),
     AIFeatureDefinition("MANUAL_REVIEW", "Manual review assistant", "document"),

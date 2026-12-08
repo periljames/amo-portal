@@ -329,7 +329,7 @@ def clear_current_management_supervisors(
     return changed
 
 
-def sync_account_for_position(db: Session, user, position) -> bool:
+def sync_account_for_position(db: Session, user, position, *, preserve_existing_scope: bool = False) -> bool:
     """Synchronise a governed position's access profile to the account.
 
     Tenant-administrator status and personal certifying/auditor authorizations
@@ -352,6 +352,7 @@ def sync_account_for_position(db: Session, user, position) -> bool:
             user=user,
             profile_id=str(profile.id),
             actor_user_id=None,
+            preserve_existing_scope=preserve_existing_scope,
         )
     account_services.sync_regulated_postholder_assignment(db, user)
     return changed

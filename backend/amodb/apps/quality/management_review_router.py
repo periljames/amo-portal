@@ -93,6 +93,22 @@ class ActionUpdate(ActionBody):
     completion_evidence: str = Field(default="", max_length=12000)
 
 
+def _review_decision_authority(db, ctx, row):
+    from ..accounts.models import User
+    from ..accounts.decision_authority import require_subject_authority
+    actor = db.query(User).filter(User.id == ctx.user_id, User.amo_id == ctx.amo_id,
+                                 User.is_active.is_(True)).first()
+    if actor is None:
+        raise HTTPException(403, "An active tenant decision holder is required")
+    actor._admin_profile_elevated = ctx.admin_view
+    actor._auth_session_id = ctx.admin_session_id
+    subject = row.get("owner_user_id")
+    if not subject:
+        raise HTTPException(409, "Assign an accountable owner before recording a controlled decision")
+    return require_subject_authority(db, user=actor, capability="qms.management_review.manage",
+        subject_user_id=str(subject), entity_type="MANAGEMENT_REVIEW")
+
+
 def _context(db, ctx, *, write=False):
     assert_quality_permission(db, ctx, "qms.management_review.manage" if write else "qms.management_review.view")
     set_postgres_tenant_context(db, amo_id=ctx.amo_id, user_id=ctx.user_id)
@@ -265,12 +281,16 @@ def update_meeting(review_id: str, body: MeetingUpdate, request: Request, ctx: T
 @router.post("/meetings/{review_id}/transition")
 def transition_meeting(review_id: str, body: Transition, request: Request, ctx: TenantContext = Depends(resolve_tenant_context), db: Session = Depends(get_write_db)):
     _context(db, ctx, write=True)
+    from ..workforce.supervisor_governance import lock_organisation
+    lock_organisation(db, amo_id=ctx.amo_id)
     row = _record(db, MEETINGS, ctx, review_id, lock=True)
     _version(row, body.expected_version)
     validate_meeting_transition(row, body.status, _actions(db, ctx, review_id))
     p = {**_payload(row), "last_reason": body.reason}
     if body.status == "APPROVED":
-        p["approval"] = {"by": ctx.user_id, "at": datetime.now(timezone.utc).isoformat(), "reason": body.reason}
+        authority = _review_decision_authority(db, ctx, row)
+        p["approval"] = {"by": ctx.user_id, "at": datetime.now(timezone.utc).isoformat(), "reason": body.reason,
+                         "authority_snapshot": authority}
     saved = _save(db, MEETINGS, ctx, {"status": body.status, "payload": p}, existing=row, event="REVIEW_" + body.status, request=request, reason=body.reason)
     db.commit()
     return saved
@@ -322,6 +342,8 @@ def action_detail(action_id: str, ctx: TenantContext = Depends(resolve_tenant_co
 @router.post("/actions/{action_id}/transition")
 def transition_action(action_id: str, body: Transition, request: Request, ctx: TenantContext = Depends(resolve_tenant_context), db: Session = Depends(get_write_db)):
     _context(db, ctx, write=True)
+    from ..workforce.supervisor_governance import lock_organisation
+    lock_organisation(db, amo_id=ctx.amo_id)
     initial = _record(db, ACTIONS, ctx, action_id)
     parent = _record(db, MEETINGS, ctx, _payload(initial)["review_id"], lock=True)
     row = _record(db, ACTIONS, ctx, action_id, lock=True)
@@ -330,7 +352,10 @@ def transition_action(action_id: str, body: Transition, request: Request, ctx: T
         raise HTTPException(409, "This meeting is closed or cancelled.")
     validate_action_transition(row, body.status)
     p = {**_payload(row), "last_reason": body.reason}
-    if body.status == "CLOSED": p["verification"] = {"by": ctx.user_id, "at": datetime.now(timezone.utc).isoformat(), "reason": body.reason}
+    if body.status == "CLOSED":
+        authority = _review_decision_authority(db, ctx, row)
+        p["verification"] = {"by": ctx.user_id, "at": datetime.now(timezone.utc).isoformat(), "reason": body.reason,
+                             "authority_snapshot": authority}
     saved = _save(db, ACTIONS, ctx, {"status": body.status, "payload": p}, existing=row, event="REVIEW_ACTION_" + body.status, request=request, reason=body.reason)
     db.commit()
     return saved

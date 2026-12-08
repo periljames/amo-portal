@@ -147,7 +147,7 @@ function ApproverWorkflowActions({ detail, tenant, onChanged }: Omit<Props, "act
   return <div className="dc-form" data-testid="document-control-approver-workflow-actions">
     <div className="dc-callout"><ShieldCheck size={17} /><div><strong>{workflow.state.replaceAll("_", " ")}</strong><div>Version {workflow.version} · Distribution readiness: {workflow.distribution_readiness_status}</div></div></div>
     {needsDecisionInput ? <label className="wide"><span>Decision record</span><textarea value={comments} onChange={(event) => setComments(event.target.value)} placeholder="Record the approval basis or required correction." /></label> : null}
-    {needsDecisionInput ? <DocumentEvidencePicker
+    {needsDecisionInput ? <details className="wide" open={training === "WAIVED" || qms === "WAIVED" || undefined}><summary>Additional evidence{evidence.length ? ` · ${evidence.length} selected` : ""}</summary><DocumentEvidencePicker
       tenant={tenant}
       manualId={detail.document.id}
       revisionId={workflow.revision_id}
@@ -155,8 +155,8 @@ function ApproverWorkflowActions({ detail, tenant, onChanged }: Omit<Props, "act
       purpose={`WORKFLOW_${workflow.state}`}
       value={evidence}
       onChange={setEvidence}
-      label="Supporting evidence (optional when the source checksum is retained)"
-    /> : null}
+      label="Supporting evidence"
+    /></details> : null}
     {readinessEditable && workflow.training_impact_required ? <label><span>Training readiness</span><select value={training} onChange={(event) => setTraining(event.target.value)}><option>PENDING</option><option>BLOCKED</option><option>READY</option><option>WAIVED</option></select></label> : null}
     {readinessEditable && workflow.qms_readiness_status !== "NOT_REQUIRED" ? <label><span>QMS readiness</span><select value={qms} onChange={(event) => setQms(event.target.value)}><option>PENDING</option><option>BLOCKED</option><option>READY</option><option>WAIVED</option></select></label> : null}
     {actions.some((item) => schedulingActions.has(item.action)) ? <label><span>Effective date and time</span><input type="datetime-local" required value={effectiveAt} onChange={(event) => setEffectiveAt(event.target.value)} /></label> : null}

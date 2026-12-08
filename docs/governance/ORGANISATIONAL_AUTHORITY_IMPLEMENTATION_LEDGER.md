@@ -1,13 +1,13 @@
 # Organisational authority implementation ledger
 
 Repository: `periljames/amo-portal`. Branch: `feat/enterprise-organisation-authority-qms`.
-Baseline: `d760894749bb9154ccf06c6fefb6046bdc3a197e`. Phase 1: IN PROGRESS.
-PR: [#575](https://github.com/periljames/amo-portal/pull/575), DRAFT, targeting `main`. Frontend implementation/testing has not started.
+Baseline: `d760894749bb9154ccf06c6fefb6046bdc3a197e`. Phases 1, 2 and 3: IN PROGRESS.
+Delivery: local checkout only. The earlier draft PR is historical context. Frontend implementation and live verification have started; see the current verification report.
 User constraint: all frontend testing must use the live portal on this computer.
 
 ## Checkpoint changes
 
-All listed changes are IMPLEMENTED â€” UNVERIFIED. No whole phase is complete.
+The initial checkpoint rows below are historical, not current acceptance results. No whole phase is complete. See [current verification](ORGANISATIONAL_AUTHORITY_FINAL_VERIFICATION.md) for implemented scope and passing checks.
 Paths below are relative to `backend/amodb/apps/` unless stated otherwise.
 
 | Change | Responsibility / canonical owner | Modified / created | Retired / replacement | Migration / consumers | Remaining work |
@@ -35,7 +35,7 @@ Paths below are relative to `backend/amodb/apps/` unless stated otherwise.
 ## Requirement tracking
 
 Statuses apply to the complete numbered responsibility. A partial implementation
-is IN PROGRESS even where one of C1â€“C5 exists. Verification is NOT STARTED throughout.
+is IN PROGRESS even where one of C1â€“C5 exists. The following requirement table records the initial checkpoint; verification has since started as documented in the current verification report.
 
 | Requirement | Responsibility | Owner / changes | Implementation | Verification | Remaining blocker or next responsibility |
 | --- | --- | --- | --- | --- | --- |
@@ -105,7 +105,57 @@ is IN PROGRESS even where one of C1â€“C5 exists. Verification is NOT STARTE
 | 3.13 | Final architectural consolidation | Existing domain owner to inspect | NOT STARTED | NOT STARTED | Implement in sequence after preceding responsibilities |
 | 3.14 | Final documentation | Existing domain owner to inspect | NOT STARTED | NOT STARTED | Implement in sequence after preceding responsibilities |
 
-## Checks and continuation
+
+## Local execution update — 2026-11-27
+
+The user's later instructions supersede the original PR delivery requirement:
+execute in the local checkout, complete all phases, and make no further pushes or
+PR updates. The earlier draft PR is historical context only. The user also
+explicitly requires timed Admin View to remain full tenant access ("god mode").
+An active authenticated Admin View now grants defined capabilities and permits
+explicit administrative decisions with the actual actor and override snapshot;
+normal tenant users still require their effective grants and appointments.
+Platform support is a separate boundary and does not inherit this exception.
+
+Implemented locally since the recorded commits:
+
+- Explicit dated Accounts decision mandates and bounded revocable delegations;
+  current grant, position, tenant, record type and organisational scope checks.
+- Versioned immutable workflow policies, source revision pinning, durable
+  assignments/decisions, quorum, return/rejection and pending reconciliation.
+  Existing Tasks, QMS notifications and SaaS outbox/worker infrastructure reused.
+- Audit programme Quality review then executive approval integrated with the
+  existing source lifecycle. Retained submissions are adopted without synthetic
+  historical decisions; unresolved owner appointments stay blocked.
+- Current organisation API and UI, authority/policy/delegation administration,
+  effective access inspection, assigned approval inbox and workspace projection.
+- DMS permission gates use Accounts and actual document responsibilities;
+  document decision/publish checks use current mandates outside Admin View.
+- Personal versus corporate dashboard projection and assigned-notice outbox.
+
+Verification recorded: focused backend run 26 passed; expanded backend run 58
+passed from the backend working directory. An earlier root-directory execution
+had three Alembic configuration-path failures (55 passed), resolved by executing
+from the required backend directory. Admin View changes have a further run in
+progress; do not treat the earlier 58 as validation of subsequent changes.
+The PostgreSQL six-table migration was first checked in a rollback-only schema,
+then applied forward locally. A follow-up catalogue-only migration registered
+explicit document approval without automatically granting it. Current head is
+`org_doc_decision_261127`. No database reset or historical business deletion.
+
+Frontend assets were compiled with Vite for the existing local gateway; no
+frontend automated tests were run. Live Chrome verification reached localhost,
+confirmed sign-in and activated existing Admin View. User Management and its old
+access panel were observed, revealing the gateway served an older static release.
+The gateway now serves the newly built local release; new-screen acceptance is
+still in progress. Compilation is not functional acceptance.
+
+Remaining work includes configuration templates, historical topology, complete
+record-scoped and domain integration, guided onboarding, complete live persona
+acceptance, PostgreSQL concurrency/scale checks and final consolidation. The three
+phases are not complete. No production-ready claim is made.
+
+## Checks and continuation (historical checkpoint)
 
 Only repository/source inspection, dependency/reference inspection, AST syntax
 parsing, a narrow router/package import check and `git diff --check` have run. No functional test result is claimed.
@@ -134,3 +184,15 @@ No merge, deployment or production acceptance is authorized by this ledger.
 - No migration introduced. Existing tenant grant reconciliation remains a
   deployment blocker. No backend suite, frontend suite, CI polling or live UI
   acceptance was performed. Working HEAD is obtained from `git rev-parse HEAD`.
+
+## Resumed local verification — 2026-12-03
+
+The current verification report supersedes the historical implementation/test status above. All three phases remain in progress. The resumed broad backend selection passed 118 tests with six skips; the later authority, delegation, reassignment, dashboard and document-tenant follow-up passed 43 tests. Two real PostgreSQL governance tests passed after the sixth forward migration, `org_dms_tenant_261203`. These runs overlap and must not be added together.
+
+Live Chrome acceptance completed programme submission, normal manager review, normal executive final approval and administrator publication. The programme is Active with six retained history events. Appointment reconciliation preserves explicit grant scope. Dashboard work excludes completed tasks even while their historical notices remain unread. DMS first-use tenant creation was repaired with transactional bootstrap data and an AMO insert trigger.
+
+Compact UI acceptance verified source-derived DMS intake and draft creation, a reduced document header with secondary actions in Document options, dark workflow-guide contrast, workflow creation and transition to Technical Review. Onboarding selects the actual organisation unit from the stored department; choosing a position fills its access profile/title and reports the actual manager. Contact details and date changes remain collapsed, and absent base choices are hidden. Final dialog sizing, tab contrast and optional-evidence changes are being compiled and checked live. No account was created during these form checks.
+
+No further remote updates or frontend automated tests were performed. The local API, workers and static gateway remain the verification target.
+
+The subsequent DMS crowding pass now supplies distinct reader, assigned-review, Document Control Officer and Admin surfaces from server capabilities. Live acceptance confirmed the actual DCO desk excludes administration and cannot approve the assigned technical review; the reader deep link excludes workflow controls and cannot read the unissued copy; Admin retains administration and full decision controls. Duplicate navigation/workflow banners were removed, secondary workspaces/evidence/history were collapsed, empty cards no longer stretch, and narrow-window work items show their action. Final TypeScript and Vite compilation passed, and Admin View was restored. See the verification report for fixture additions and remaining phase gaps.

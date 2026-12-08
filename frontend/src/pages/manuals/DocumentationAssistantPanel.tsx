@@ -50,6 +50,7 @@ const MODE_OPTIONS: Array<{ value: DocumentationAssistMode; label: string; icon:
   { value: "ASSIST", label: "Ask", icon: Sparkles },
   { value: "SEARCH", label: "Search", icon: Search },
   { value: "NAVIGATE", label: "Navigate", icon: Navigation },
+  { value: "REVIEW", label: "Review text", icon: FileCheck2 },
 ];
 
 const FLOATING_MIN_WIDTH = 360;
@@ -316,7 +317,7 @@ export default function DocumentationAssistantPanel({
 
     <div className="documentation-assistant__body">
     <div className="documentation-assistant__modes" role="tablist" aria-label="Assistance mode">
-      {MODE_OPTIONS.map(({ value, label, icon: Icon }) => <button
+      {MODE_OPTIONS.filter((option) => option.value !== "REVIEW" || manualId).map(({ value, label, icon: Icon }) => <button
         key={value}
         type="button"
         role="tab"
@@ -337,7 +338,7 @@ export default function DocumentationAssistantPanel({
           placeholder={mode === "NAVIGATE" ? "Take me to QAM 51 or the audit checklist" : "Ask using a code, title, phrase, form, or procedure"}
           autoComplete="off"
         />
-        <button type="submit" disabled={busy || query.trim().length < 2}>{busy ? "Searching…" : mode === "ASSIST" ? "Ask" : mode === "NAVIGATE" ? "Find" : "Search"}</button>
+        <button type="submit" disabled={busy || query.trim().length < 2}>{busy ? "Reading…" : mode === "REVIEW" ? "Review" : mode === "ASSIST" ? "Ask" : mode === "NAVIGATE" ? "Find" : "Search"}</button>
       </div>
     </form>
 

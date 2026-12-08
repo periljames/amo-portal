@@ -1016,6 +1016,7 @@ def _quality_governance_recipient_ids(db: Session, amo_id: str) -> set[str]:
         account_models.AccountRole.QUALITY_MANAGER,
         account_models.AccountRole.AUDITOR,
         account_models.AccountRole.QUALITY_OFFICER,
+        account_models.AccountRole.QUALITY_SUPPORT_OFFICER,
         "ACCOUNTABLE_EXECUTIVE",
         "QUALITY_MANAGER",
         "AUDITOR",
@@ -1516,6 +1517,7 @@ def _is_quality_manager(current_user: account_models.User) -> bool:
 def _is_quality_officer(current_user: account_models.User) -> bool:
     return _role_value(current_user) in {
         account_models.AccountRole.QUALITY_OFFICER,
+        account_models.AccountRole.QUALITY_SUPPORT_OFFICER,
         "QUALITY_OFFICER",
     }
 
@@ -1706,8 +1708,17 @@ def _require_car_not_escalated(car: models.CorrectiveActionRequest) -> None:
 
 
 def _require_car_review_access(db: Session, current_user: account_models.User, car: models.CorrectiveActionRequest) -> None:
+    from amodb.apps.accounts.access_control import evaluate_capability
+    from amodb.apps.accounts.tenant_authority import tenant_member
+    if not tenant_member(current_user, car.amo_id):
+        raise HTTPException(status_code=403, detail="An active tenant appointee is required for CAR review")
+    if getattr(current_user, "_admin_profile_elevated", False):
+        return
     audit = _audit_for_finding(db, car.finding_id, amo_id=car.amo_id)
-    if audit and _audit_lead_allows_user_by_audit(audit, current_user.id):
+    if audit and _audit_lead_allows_user_by_audit(audit, current_user.id) and evaluate_capability(
+        db, user=current_user, capability_code="qms.audit.execute",
+        department_id=getattr(audit, "department_id", None),
+    ).allowed:
         return
     if _is_quality_manager(current_user) or _is_quality_officer(current_user):
         raise HTTPException(status_code=403, detail="Quality Managers and Quality Officers may receive or flag deferrals for review, but cannot accept/reject CARs unless assigned as the lead auditor.")
@@ -1735,8 +1746,7 @@ def _require_car_read_access(db: Session, current_user: account_models.User, car
     amo_id = str(_current_amo_id(current_user))
     if str(car.amo_id) != amo_id:
         raise HTTPException(status_code=404, detail="CAR not found.")
-    assert_quality_permission(db, TenantContext(amo_code="", amo_id=amo_id,
-        user_id=str(current_user.id), is_superuser=bool(getattr(current_user, "is_superuser", False))), "qms.car.view")
+    assert_quality_permission(db, TenantContext.from_authenticated_user(current_user, amo_id=amo_id), "qms.car.view")
 
 
 def _require_car_write_access(
@@ -2491,6 +2501,9 @@ def review_car_extension_request(
     car = _get_car_for_amo(db, amo_id=_current_amo_id(current_user), car_id=car_id)
     _require_car_not_escalated(car)
     _require_car_review_access(db, current_user, car)
+    from .car_decision_authority import require_car_authority
+    require_car_authority(db, amo_id=car.amo_id, actor_user_id=current_user.id,
+                          car=car, capability="qms.car.review")
     item = db.query(models.QualityCARExtensionRequest).filter(
         models.QualityCARExtensionRequest.id == extension_id,
         models.QualityCARExtensionRequest.amo_id == car.amo_id,
@@ -3391,7 +3404,7 @@ def list_audits(
     from .audit_list_service import audit_page
     from .tenant_security import TenantContext, assert_quality_permission
     amo_id = _current_amo_id(current_user)
-    ctx = TenantContext(amo_code="", amo_id=str(amo_id), user_id=str(current_user.id), is_superuser=False)
+    ctx = TenantContext.from_authenticated_user(current_user, amo_id=str(amo_id))
     assert_quality_permission(db, ctx, "qms.audit.view")
     return audit_page(db, ctx, limit=limit, domain=domain, status=status_, kind=kind,
         deleted_only=deleted_only, include_deleted=include_deleted,
@@ -7602,6 +7615,9 @@ def review_car_response(
     if car.status in {models.CARStatus.CLOSED, models.CARStatus.CANCELLED}:
         raise HTTPException(status_code=423, detail="This CAR is already closed or cancelled and cannot be reviewed again.")
     _require_car_review_access(db, current_user, car)
+    from .car_decision_authority import require_car_authority
+    require_car_authority(db, amo_id=car.amo_id, actor_user_id=current_user.id,
+                          car=car, capability="qms.car.review")
     if car.status != models.CARStatus.PENDING_VERIFICATION:
         raise HTTPException(status_code=409, detail="This CAR has no submitted response waiting for auditor review.")
 
@@ -7939,6 +7955,7 @@ def _is_aerodoc_control_role(current_user: account_models.User) -> bool:
         role_value in {
             account_models.AccountRole.QUALITY_MANAGER,
             account_models.AccountRole.QUALITY_OFFICER,
+        account_models.AccountRole.QUALITY_SUPPORT_OFFICER,
             "QUALITY_MANAGER",
             "QUALITY_OFFICER",
             "DOCUMENT_CONTROL_OFFICER",

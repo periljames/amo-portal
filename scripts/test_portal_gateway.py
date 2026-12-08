@@ -173,3 +173,15 @@ def test_public_navigation_stays_spa_while_ops_and_json_stay_api(root):
         client.get("/ops/readyz")
         assert requests[0].url.port == 8080
         assert requests[1].url.port == 8090
+
+
+def test_staff_work_api_is_proxied_instead_of_serving_the_spa(root):
+    calls = []
+    def upstream(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, stream=Chunks(b'{"items":[]}'), headers={"content-type":"application/json"})
+    with TestClient(gateway.create_app(root, transport=httpx.MockTransport(upstream)), base_url="http://localhost") as client:
+        response=client.get("/work/tasks?view=team")
+        assert response.json()=={"items":[]}
+        assert calls==["/work/tasks"]
+        assert "portal shell" in client.get("/maintenance/tenant-a/my-work/leave",headers={"Accept":"text/html"}).text

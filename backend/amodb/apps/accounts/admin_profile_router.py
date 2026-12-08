@@ -338,6 +338,8 @@ def _state(db: Session, *, amo: models.AMO, user: models.User) -> dict[str, Any]
     return {
         "eligible": eligible,
         "active": bool(session),
+        "tenant_id": str(amo.id),
+        "capability_codes": sorted(code for (code,) in db.query(models.AuthCapabilityDefinition.code).all()) if session else [],
         "session_id": session.get("id") if session else None,
         "expires_at": session.get("expires_at") if session else None,
         "grant_type": "PERMANENT" if implicit else grant.get("grant_type") if grant else None,

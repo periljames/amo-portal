@@ -88,7 +88,7 @@ def _corrections_responsibility(workflow: dm.DocumentWorkflowInstance) -> tuple[
     return ()
 
 
-def can_perform_workflow_action(
+def _domain_action_allowed(
     db: Session,
     *,
     workflow: dm.DocumentWorkflowInstance,
@@ -116,12 +116,6 @@ def can_perform_workflow_action(
     if action == "REQUEST_CORRECTIONS":
         responsibility_types = _corrections_responsibility(workflow)
         role = str(getattr(getattr(user, "role", None), "value", getattr(user, "role", ""))).upper()
-        if is_tenant_admin(user):
-            return True
-        if workflow.state == "QUALITY_REVIEW" and role == "QUALITY_MANAGER":
-            return True
-        if workflow.state == "ACCOUNTABLE_MANAGER_APPROVAL" and is_accountable_approver(user):
-            return True
         if workflow.state == "TECHNICAL_REVIEW" and role in _TECHNICAL_OWNER_ROLES:
             # A post-holder title is not authority over every controlled document.
             # Baseline technical authority is bounded to documents for which that
@@ -149,11 +143,8 @@ def can_perform_workflow_action(
             and bool(getattr(workflow, "requires_authority", False))
         ):
             return False
-        # The Accountable Executive remains the standing authority. A confirmed,
-        # governed APPROVER responsibility is the explicit delegation record used
-        # when another authorized management approver is assigned to this document.
-        if is_accountable_approver(user):
-            return True
+        # An explicit document responsibility is required in addition to the
+        # current Accounts mandate checked by the shared action gate.
         return has_confirmed_responsibility(
             db,
             workflow=workflow,
@@ -164,10 +155,6 @@ def can_perform_workflow_action(
     responsibility_types = _ACTION_RESPONSIBILITIES.get(action)
     if responsibility_types:
         role = str(getattr(getattr(user, "role", None), "value", getattr(user, "role", ""))).upper()
-        if is_tenant_admin(user):
-            return True
-        if action == "APPROVE_QUALITY" and role == "QUALITY_MANAGER":
-            return True
         if action == "APPROVE_TECHNICAL" and role in _TECHNICAL_OWNER_ROLES:
             if has_confirmed_responsibility(
                 db,
@@ -187,6 +174,47 @@ def can_perform_workflow_action(
     # controller operations. This prevents a reviewer assignment from silently
     # acquiring publication, distribution or configuration powers.
     return is_control_user(user)
+
+
+def can_perform_workflow_action(db: Session, *, workflow, user, action: str) -> bool:
+    from amodb.apps.accounts import access_control
+    from amodb.apps.accounts.tenant_authority import tenant_member
+    if not tenant_member(user, workflow.tenant_id):
+        return False
+    capability = {
+        "APPROVE_TECHNICAL": "portal.documents.view",
+        "APPROVE_QUALITY": "qms.document.review",
+        "APPROVE_ACCOUNTABLE_MANAGER": "doc_control.document.approve",
+        "SCHEDULE_EFFECTIVITY": "doc_control.document.approve",
+        "PUBLISH": "doc_control.revision.publish",
+    }.get(action, "doc_control.document.create")
+    if not access_control.evaluate_capability(db, user=user, capability_code=capability).allowed:
+        return False
+    if getattr(user, "_admin_profile_elevated", False):
+        return True
+    if capability in access_control.PROTECTED_DECISION_CAPABILITIES:
+        from amodb.apps.accounts.decision_authority import resolve_authority
+        from amodb.apps.workforce.supervisor_governance import organisation_snapshot
+        snapshot = organisation_snapshot(db, amo_id=str(user.amo_id))
+        owners = [row for row in snapshot.by_user[str(workflow.created_by_user_id)]
+                  if row.placement_type == "PRIMARY"]
+        if len(owners) != 1:
+            return False
+        owner = owners[0]
+        unit = snapshot.units[str(owner.org_unit_id)]
+        if not resolve_authority(db, user=user, capability=capability, context={
+            "entity_type": "DOCUMENT_WORKFLOW", "org_unit_id": owner.org_unit_id,
+            "department_id": unit.legacy_department_id, "base_station_id": owner.base_station_id,
+        })["allowed"]:
+            return False
+    if action.startswith("APPROVE_"):
+        if str(workflow.created_by_user_id or "") == str(user.id):
+            return False
+        from amodb.apps.workforce.supervisor_governance import organisation_snapshot
+        snapshot = organisation_snapshot(db, amo_id=str(user.amo_id))
+        if not snapshot.by_user[str(user.id)]:
+            return False
+    return _domain_action_allowed(db, workflow=workflow, user=user, action=action)
 
 
 def require_workflow_action(

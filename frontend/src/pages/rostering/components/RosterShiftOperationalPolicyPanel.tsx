@@ -11,7 +11,7 @@ import {
   type RosterShiftVerification,
 } from "../../../services/rosteringShiftSemantics";
 import { errorMessage } from "../rosterUi";
-import { useWorkforcePermissions } from "../hooks/useWorkforcePermissions";
+import { useWorkforcePermissions } from "../../../hooks/useWorkforcePermissions";
 import { RosterLoading, StatusPill } from "./RosterShell";
 
 const SHIFT_POLICY_KEY = ["rostering", "settings", "shift-operational-policies"] as const;

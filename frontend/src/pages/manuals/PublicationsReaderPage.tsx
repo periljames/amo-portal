@@ -1,8 +1,6 @@
-import PublicationDocxLayoutViewer from "./PublicationDocxLayoutViewer";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BadgeCheck,
-  Bookmark,
   ChevronDown,
   ChevronRight,
   ClipboardCopy,
@@ -21,6 +19,8 @@ import {
 } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { isOfflineQueuedError } from "../../services/offlineHttp";
+import { listOfflineMutations, onOfflineStateChanged, onOfflineSyncComplete, type OfflineOutboxStatus } from "../../services/offlinePersistence";
 import DepartmentLayout from "../../components/Layout/DepartmentLayout";
 import {
   acknowledgeRevision,
@@ -198,6 +198,9 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
   const [metadata, setMetadata] = useState<PublicationReaderMetadata | null>(() => cached?.metadata || null);
   const [workflow, setWorkflow] = useState<ManualWorkflowPayload | null>(null);
   const [acknowledgement, setAcknowledgement] = useState<PublicationAcknowledgement | null>(() => cached?.acknowledgement || null);
+  const [acknowledgementQueueState, setAcknowledgementQueueState] = useState<OfflineOutboxStatus | null>(null);
+  const acknowledgementDialogRef = useRef<HTMLDialogElement | null>(null);
+  const [acknowledgementConfirmOpen, setAcknowledgementConfirmOpen] = useState(false);
   const [acknowledgementBusy, setAcknowledgementBusy] = useState(false);
   const [acknowledgementError, setAcknowledgementError] = useState("");
   const [loading, setLoading] = useState(!cached);
@@ -210,7 +213,7 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
   const [activeSection, setActiveSection] = useState(() => cached?.read.progress?.last_anchor_slug || cached?.read.sections[0]?.anchor_slug || "");
   const [activeOutlineKey, setActiveOutlineKey] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [navigationCollapsed, setNavigationCollapsed] = useState(false);
+  const [navigationCollapsed, setNavigationCollapsed] = useState(true);
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>(() => ["PDF", "DOCX"].includes(String(cached?.metadata.source_type || "").toUpperCase()) ? "layout" : "text");
   const [pdfNavigationRequest, setPdfNavigationRequest] = useState<PdfNavigationRequest | null>(null);
@@ -228,7 +231,6 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
   const [hasAcroForm, setHasAcroForm] = useState(false);
   const [readerTheme, setReaderTheme] = useState<ReaderTheme>(() => (window.localStorage.getItem("amo-publication-reader-theme") as ReaderTheme) || "neutral");
   const [readingWidth, setReadingWidth] = useState<ReadingWidth>(() => (window.localStorage.getItem("amo-publication-reader-width") as ReadingWidth) || "fit");
-  const [docxZoom, setDocxZoom] = useState(() => window.localStorage.getItem("amo-publication-docx-zoom") || "fit");
   const [blocksBySection, setBlocksBySection] = useState<Record<string, ExtendedReadPayload["blocks"]>>({});
   const [loadingSections, setLoadingSections] = useState<Set<string>>(new Set());
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
@@ -246,14 +248,12 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
   const officeLayoutProofAvailable = sourceIsOffice && Boolean(metadata?.layout_proof_available && metadata?.rendered_pdf_url);
   const officeSourcePath = metadata?.original_source_url
     || `/manuals/t/${encodeURIComponent(tenant)}/${encodeURIComponent(manualId || "")}/rev/${encodeURIComponent(revId || "")}/source`;
-  const browserOfficeSourcePath = `/manuals/t/${encodeURIComponent(tenant)}/${encodeURIComponent(manualId || "")}/rev/${encodeURIComponent(revId || "")}/browser-office.docx`;
   const originalSourceFilename = metadata?.original_source_filename || metadata?.source_filename || "";
   const originalSourceExtension = originalSourceFilename.includes(".")
     ? originalSourceFilename.split(".").pop()?.toUpperCase() || "SOURCE"
     : "SOURCE";
   const sections = useMemo(() => payload?.sections ?? [], [payload?.sections]);
   const textAvailable = sections.length > 0 && !metadata?.image_only;
-  const layoutAvailable = sourceIsOffice || Boolean(metadata?.rendered_pdf_url);
   const viewerPdfPath = sourceIsPdf ? (metadata?.source_url || metadata?.rendered_pdf_url || "") : (metadata?.rendered_pdf_url || "");
   const uncontrolledDownloadPath = tenant && manualId && revId
     ? `/manuals/t/${encodeURIComponent(tenant)}/${encodeURIComponent(manualId)}/rev/${encodeURIComponent(revId)}/rendered.pdf`
@@ -265,6 +265,7 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
   const originalDownloadLabel = sourceIsOffice
     ? `Original ${originalSourceExtension}`
     : isPublished ? "Original PDF" : "Uncontrolled PDF copy";
+
 
   const applyBootstrap = useCallback((bootstrap: PublicationReaderBootstrap) => {
     const readPayload = bootstrap.read as ExtendedReadPayload;
@@ -554,15 +555,10 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
   }, []);
 
   const openTextSection = async (section: ReaderSection) => {
-    setViewMode("text");
+    setViewMode("layout");
     setActiveSection(section.anchor_slug);
     setMobileNavigationOpen(false);
-    await loadTextSections([section.id]);
-    window.requestAnimationFrame(() => {
-      const element = sectionRefs.current[section.anchor_slug] || document.getElementById(safeAnchor(section.anchor_slug));
-      if (element) scrollPrecisely(element);
-    });
-    schedulePositionSave({ anchor: section.anchor_slug, sectionId: section.id });
+    setPdfNavigationRequest({ page: Math.max(1, section.page_start || 1), token: Date.now() });
   };
 
   const openNavigationItem = (item: NavigationItem) => {
@@ -649,13 +645,39 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
     }
   };
 
+  useEffect(() => {
+    if (!tenant || !manualId || !revId) return;
+    let active = true;
+    const path = `/manuals/t/${tenant}/${manualId}/rev/${revId}/acknowledge`;
+    const refreshQueue = () => void listOfflineMutations().then((entries) => {
+      if (active) setAcknowledgementQueueState(entries.find((entry) => decodeURIComponent(entry.path) === path)?.status || null);
+    }).catch(() => undefined);
+    refreshQueue();
+    const offState = onOfflineStateChanged(refreshQueue);
+    const offSync = onOfflineSyncComplete(() => {
+      refreshQueue();
+      if (navigator.onLine !== false) void getPublicationReaderBootstrap(tenant, manualId, revId)
+        .then((bootstrap) => { if (active) setAcknowledgement(bootstrap.acknowledgement); })
+        .catch(() => undefined);
+    });
+    return () => { active = false; offState(); offSync(); };
+  }, [tenant, manualId, revId]);
+
+  useEffect(() => {
+    const dialog = acknowledgementDialogRef.current;
+    if (!dialog) return;
+    if (acknowledgementConfirmOpen && !dialog.open) dialog.showModal();
+    else if (!acknowledgementConfirmOpen && dialog.open) dialog.close();
+  }, [acknowledgementConfirmOpen]);
+
   const acknowledgePublication = async () => {
-    if (!tenant || !manualId || !revId || !acknowledgement?.pending || !isPublished) return;
-    if (!window.confirm("Confirm that you have read and understood this controlled publication revision.")) return;
+    if (!tenant || !manualId || !revId || !acknowledgement?.pending || !isPublished || acknowledgementQueueState) return;
+    if (!acknowledgementConfirmOpen) return;
+    setAcknowledgementConfirmOpen(false);
     setAcknowledgementBusy(true);
     setAcknowledgementError("");
     try {
-      await acknowledgeRevision(tenant, manualId, revId, ACKNOWLEDGEMENT_TEXT);
+      await acknowledgeRevision(tenant, manualId, revId, ACKNOWLEDGEMENT_TEXT, metadata?.original_source_sha256 || undefined);
       const acknowledgedAt = new Date().toISOString();
       setAcknowledgement((current) => ({
         ...(current || { required: true }), required: true, pending: false, status: "ACKNOWLEDGED",
@@ -664,7 +686,10 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
       emitManualsUpdated(tenant, "revision-acknowledged");
       getRevisionWorkflow(tenant, manualId, revId).then(setWorkflow).catch(() => undefined);
     } catch (caught: unknown) {
-      setAcknowledgementError(caught instanceof Error ? caught.message : "The acknowledgement could not be recorded.");
+      if (isOfflineQueuedError(caught)) {
+        setAcknowledgementQueueState(caught.operation.status);
+        setAcknowledgementError("");
+      } else setAcknowledgementError(caught instanceof Error ? caught.message : "The acknowledgement could not be recorded.");
     } finally {
       setAcknowledgementBusy(false);
     }
@@ -765,8 +790,6 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
     : sections.find((section) => section.anchor_slug === activeSection)?.heading || "Document detail";
   const activeSectionId = sections.find((section) => section.anchor_slug === activeSection)?.id;
   const contextLabel = viewMode === "layout" ? `${activeSectionLabel} · page ${currentPdfPage}` : activeSectionLabel;
-  const layoutLabel = sourceIsPdf ? "Original layout" : sourceIsOffice ? (officeLayoutProofAvailable ? "Word layout proof" : "Word layout") : "PDF proof";
-  const textLabel = "Accessible text";
 
   const content = (
     <div className={`publication-reader-page publication-reader-theme--${readerTheme} publication-reader-width--${readingWidth} ${navigationCollapsed ? "publication-reader-page--nav-collapsed" : ""}`}>
@@ -774,20 +797,31 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
       {!loading && error ? <div className="publication-reader-error" role="alert"><TriangleAlert size={22} /><div><strong>Publication could not be opened</strong><p>{error}</p></div><button type="button" onClick={() => window.location.reload()}>Retry</button></div> : null}
       {!loading && metadata && payload ? (
         <>
-          <header className="publication-document-header">
+          <header id="reader-options-panel" className="publication-document-header">
             <div className="publication-document-header__title">
               <button type="button" className="publication-mobile-nav-button" onClick={() => setMobileNavigationOpen(true)} aria-label="Open table of contents"><Menu size={18} /></button>
               <div><p>{metadata.manual_type || "Publication"}</p><h1>{metadata.title}</h1><span>{metadata.code} · Issue {metadata.issue_number || "—"} · Revision {metadata.revision_number || "—"}</span><span className={`publication-control-status ${isPublished ? "publication-control-status--controlled" : "publication-control-status--uncontrolled"}`}>{isPublished ? "Controlled publication" : "DRAFT"}</span></div>
             </div>
             <div className="publication-document-header__actions">
               {refreshing ? <span className="publication-cache-state">Refreshing index…</span> : <span className="publication-cache-state">Reader ready</span>}
-              <button type="button" className={saved ? "active" : ""} onClick={toggleSaved}><Bookmark size={16} fill={saved ? "currentColor" : "none"} /> {saved ? "Saved" : "Save"}</button>
+              <details className="publication-document-actions"><summary aria-label="Document actions" title="Document actions">Actions</summary><div>
               <button type="button" onClick={() => void copyCitation()}><ClipboardCopy size={16} /> {copied ? "Copied" : "Citation"}</button>
-              {isPublished && acknowledgement?.required && acknowledgement.pending ? <button type="button" className="publication-acknowledgement-action" disabled={acknowledgementBusy} onClick={() => void acknowledgePublication()}><BadgeCheck size={16} /> {acknowledgementBusy ? "Recording…" : "Acknowledge"}</button> : null}
-              <button type="button" className="primary" disabled={downloadBusy} onClick={() => void downloadPdf()}><Download size={16} /> {downloadBusy ? "Preparing…" : `${sourceIsOffice ? `Download original ${originalSourceExtension}` : "Download PDF"} (${formatFileSize(sourceIsOffice ? metadata.source_size_bytes : metadata.rendered_pdf_size_bytes || metadata.source_size_bytes)})`}</button>
-              <button type="button" onClick={() => void openPrintablePdf()}><Printer size={16} /> Print</button>
+              {isPublished && acknowledgement?.required && acknowledgement.pending ? <button type="button" className="publication-acknowledgement-action" disabled={acknowledgementBusy || Boolean(acknowledgementQueueState)} onClick={() => setAcknowledgementConfirmOpen(true)}><BadgeCheck size={16} /> {acknowledgementQueueState ? "Awaiting sync" : acknowledgementBusy ? "Recording…" : "Acknowledge"}</button> : null}
+              {!(viewMode === "layout" && viewerPdfPath) ? <><button type="button" className="primary" disabled={downloadBusy} onClick={() => void downloadPdf()}><Download size={16} /> {downloadBusy ? "Preparing…" : `${sourceIsOffice ? `Download original ${originalSourceExtension}` : "Download PDF"} (${formatFileSize(sourceIsOffice ? metadata.source_size_bytes : metadata.rendered_pdf_size_bytes || metadata.source_size_bytes)})`}</button>
+              <button type="button" onClick={() => void openPrintablePdf()}><Printer size={16} /> Print</button></> : null}
               <button type="button" className={governanceOpen ? "active" : ""} onClick={() => setGovernanceOpen(true)}><ShieldCheck size={16} /> Governance</button>
               <button type="button" onClick={() => navigate(`/maintenance/${encodeURIComponent(amoCode || tenant)}/document-control/library/${encodeURIComponent(manualId || "")}?tab=changes`)}>Report problem</button>
+          <nav className="publication-document-tabs" aria-label="Publication record tabs">
+            <button type="button" className={activeTab === "detail" ? "active" : ""} onClick={() => setTab("detail")}><FileText size={15} /> Document</button>
+            <button type="button" className={activeTab === "history" ? "active" : ""} onClick={() => setTab("history")}>History</button>
+            <button type="button" className={activeTab === "citations" ? "active" : ""} onClick={() => setTab("citations")}>Citations <span>{metadata.citation_current} / {metadata.citation_total}</span></button>
+            <button type="button" className={activeTab === "subsidiary" ? "active" : ""} onClick={() => setTab("subsidiary")}>Subsidiary legislation <span>{metadata.subsidiary_count}</span></button>
+          </nav>
+              </div></details>
+            <div className="publication-reader-controls"><details className="publication-display-options"><summary aria-label="Document display preferences">Display</summary><div>
+              <select value={readerTheme} onChange={(event) => setTheme(event.target.value as ReaderTheme)} aria-label="Reading theme"><option value="neutral">Neutral</option><option value="warm">Warm</option><option value="sepia">Sepia</option><option value="contrast">High contrast</option></select>
+              <select value={readingWidth} onChange={(event) => setWidth(event.target.value as ReadingWidth)} aria-label="Reading width"><option value="fit">Fit</option><option value="focus">Focus</option><option value="wide">Wide</option></select>
+            </div></details></div>
               {headerUtilities ? <div className="publication-document-header__utilities">{headerUtilities}</div> : null}
             </div>
           </header>
@@ -797,21 +831,10 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
           <div className="publication-floating-header">
             {navigationCollapsed ? <button type="button" className="publication-nav-restore" onClick={() => setNavigationCollapsed(false)} aria-label="Show document navigation"><PanelLeftOpen size={17} /></button> : <button type="button" onClick={() => setMobileNavigationOpen(true)} aria-label="Open document navigation"><Menu size={17} /></button>}
             <strong>{metadata.title}</strong><span>{contextLabel}</span>
-            <div className="publication-reader-controls">
-              <select value={readerTheme} onChange={(event) => setTheme(event.target.value as ReaderTheme)} aria-label="Reading theme"><option value="neutral">Neutral</option><option value="warm">Warm</option><option value="sepia">Sepia</option><option value="contrast">High contrast</option></select>
-              <select value={readingWidth} onChange={(event) => setWidth(event.target.value as ReadingWidth)} aria-label="Reading width"><option value="fit">Fit</option><option value="focus">Focus</option><option value="wide">Wide</option></select>
-              {sourceIsOffice && viewMode === "layout" && !officeLayoutProofAvailable ? <select value={docxZoom} onChange={(event) => { const value = event.target.value; setDocxZoom(value); window.localStorage.setItem("amo-publication-docx-zoom", value); }} aria-label="Document zoom"><option value="fit">Fit width</option>{[50, 75, 100, 125, 150, 200].map((value) => <option key={value} value={value}>{value}%</option>)}</select> : null}
-              <button type="button" className={viewMode === "layout" ? "active" : ""} disabled={!layoutAvailable} onClick={() => setViewMode("layout")}>{layoutLabel}</button>
-              <button type="button" className={viewMode === "text" ? "active" : ""} disabled={!textAvailable} onClick={() => setViewMode("text")}>{textLabel}</button>
-            </div>
+
           </div>
 
-          <nav className="publication-document-tabs" aria-label="Publication record tabs">
-            <button type="button" className={activeTab === "detail" ? "active" : ""} onClick={() => setTab("detail")}><FileText size={15} /> Document</button>
-            <button type="button" className={activeTab === "history" ? "active" : ""} onClick={() => setTab("history")}>History</button>
-            <button type="button" className={activeTab === "citations" ? "active" : ""} onClick={() => setTab("citations")}>Citations <span>{metadata.citation_current} / {metadata.citation_total}</span></button>
-            <button type="button" className={activeTab === "subsidiary" ? "active" : ""} onClick={() => setTab("subsidiary")}>Subsidiary legislation <span>{metadata.subsidiary_count}</span></button>
-          </nav>
+
 
           {activeTab === "detail" ? (
             <>
@@ -819,7 +842,7 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
                 <div><dt>Date</dt><dd>{formatDate(metadata.date)}</dd></div><div><dt>Language</dt><dd>{metadata.language || "Not recorded"}</dd></div><div><dt>Status</dt><dd>{metadata.status || payload.status} · {isPublished ? "Controlled" : "Draft"}</dd></div>
                 <div><dt>Source fidelity</dt><dd>{metadata.source_exact ? "Exact uploaded PDF · figures, signatures, annotations and approval marks preserved" : officeLayoutProofAvailable ? "Original Word source retained · stable page-layout proof preserves headers, footers, graphics and pagination for reading" : sourceIsOffice ? "Original Word source retained · PDF layout proof is generated on demand" : "Generated readable proof"}</dd></div>
                 {hasAcroForm || metadata.form_policy === "READ_ONLY_PRESERVED" ? <div><dt>PDF forms</dt><dd><Eye size={15} /> AcroForm appearances are preserved in read-only mode; the portal does not alter field values.</dd></div> : null}
-                {acknowledgement?.required ? <div><dt>Acknowledgement</dt><dd>{acknowledgement.pending ? <span className="publication-acknowledgement-state publication-acknowledgement-state--pending">Pending{acknowledgement.due_at ? ` · due ${formatDate(acknowledgement.due_at)}` : ""}{isPublished ? <button type="button" disabled={acknowledgementBusy} onClick={() => void acknowledgePublication()}>Acknowledge now</button> : null}</span> : <span className="publication-acknowledgement-state publication-acknowledgement-state--complete"><BadgeCheck size={16} /> Acknowledged{acknowledgement.acknowledged_at ? ` on ${formatDate(acknowledgement.acknowledged_at)}` : ""}</span>}{acknowledgementError ? <span className="publication-acknowledgement-error">{acknowledgementError}</span> : null}</dd></div> : null}
+                {acknowledgement?.required ? <div><dt>Acknowledgement</dt><dd>{acknowledgement.pending ? <span className="publication-acknowledgement-state publication-acknowledgement-state--pending">Pending{acknowledgement.due_at ? ` · due ${formatDate(acknowledgement.due_at)}` : ""}{isPublished ? <button type="button" disabled={acknowledgementBusy || Boolean(acknowledgementQueueState)} onClick={() => setAcknowledgementConfirmOpen(true)}>{acknowledgementQueueState ? "Awaiting sync" : "Acknowledge now"}</button> : null}</span> : <span className="publication-acknowledgement-state publication-acknowledgement-state--complete"><BadgeCheck size={16} /> Acknowledged{acknowledgement.acknowledged_at ? ` on ${formatDate(acknowledgement.acknowledged_at)}` : ""}</span>}{acknowledgementQueueState ? <span role="status">{acknowledgementQueueState === "conflict" || acknowledgementQueueState === "failed" ? "Acknowledgement sync needs attention. Review pending changes." : "Saved on this device · awaiting server confirmation"}</span> : null}{acknowledgementError ? <span className="publication-acknowledgement-error">{acknowledgementError}</span> : null}</dd></div> : null}
               </dl></section>
 
               <div className="publication-reader-workspace">
@@ -827,7 +850,9 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
                 <main className="publication-document-canvas" id="publication-document-content">
                   {metadata.image_only ? <div className="publication-reader-notice"><TriangleAlert size={17} /><span>This PDF has no dependable text layer. Original-layout mode preserves every page, table, figure, signature, form appearance, and approval mark.</span></div> : null}
                   {viewMode === "layout" ? (
-                    sourceIsOffice && !officeLayoutProofAvailable ? <PublicationDocxLayoutViewer fileUrl={browserOfficeSourcePath} title={metadata.title} zoom={docxZoom} onTextFallback={() => setViewMode("text")} /> : viewerPdfPath ? <PublicationPdfLayoutViewer
+                    viewerPdfPath ? <PublicationPdfLayoutViewer
+                      favourite={saved}
+                      onToggleFavourite={toggleSaved}
                       fileUrl={viewerPdfPath}
                       originalDownloadUrl={downloadPath || viewerPdfPath}
                       originalDownloadLabel={originalDownloadLabel}
@@ -868,6 +893,15 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
           {activeTab === "history" ? <section className="publication-record-panel"><h2>Publication history</h2><p>Workflow and controlled-record events for this revision.</p><div className="publication-history-list">{(workflow?.history || []).length ? workflow?.history.map((item, index) => <article key={`${item.action}-${item.at}-${index}`}><strong>{item.action.replaceAll("_", " ")}</strong><span>{formatDate(item.at)}</span><small>{item.actor_id || "System"}</small></article>) : <div className="publication-record-empty">History is loading or has not been recorded.</div>}</div></section> : null}
           {activeTab === "citations" ? <section className="publication-record-panel"><h2>Citations</h2><p>References from other controlled publications, regulations, findings, and records will appear here.</p><div className="publication-record-empty">No citations are currently linked to this revision.</div></section> : null}
           {activeTab === "subsidiary" ? <section className="publication-record-panel"><h2>Subsidiary legislation</h2><p>Linked schedules, notices, directives, forms, and subordinate publications will appear here.</p><div className="publication-record-empty">No subsidiary publication is currently linked to this revision.</div></section> : null}
+
+          <dialog ref={acknowledgementDialogRef} className="publication-ack-dialog"
+            aria-labelledby="publication-ack-title" onCancel={() => setAcknowledgementConfirmOpen(false)}>
+            <h2 id="publication-ack-title">Acknowledge this revision</h2>
+            <p><strong>{metadata?.title}</strong><br />{metadata?.code} · Issue {metadata?.issue_number || "—"} · Revision {metadata?.revision_number || "—"}</p>
+            <p>{ACKNOWLEDGEMENT_TEXT}</p>
+            {navigator.onLine === false ? <p>Your confirmation will be saved on this device and remain pending until the server accepts it.</p> : null}
+            <div><button type="button" autoFocus onClick={() => setAcknowledgementConfirmOpen(false)}>Cancel</button><button type="button" disabled={acknowledgementBusy} onClick={() => void acknowledgePublication()}>Confirm acknowledgement</button></div>
+          </dialog>
 
           <PublicationGovernancePanel
             open={governanceOpen}

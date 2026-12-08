@@ -419,6 +419,7 @@ async def flatten_completed_form_pages(
         manual_id=manual_id,
         revision_id=revision_id,
         current_user=current_user,
+        require_form_execution=True,
     )
     if execution is not None:
         require_execution_scope(current_user, execution)
@@ -493,6 +494,7 @@ async def submit_script_disabled_working_copy(
         manual_id=manual_id,
         revision_id=revision_id,
         current_user=current_user,
+        require_form_execution=True,
     )
     if not execution or execution.submission_mode not in _EXECUTABLE_SUBMISSION_MODES:
         raise HTTPException(status_code=409, detail="This controlled resource is not configured for retained-record submission")

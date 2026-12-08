@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const setupPageSource = readFileSync(
-  new URL("./WorkforceRosteringPagesV2.tsx", import.meta.url),
+  new URL("./RosteringPages.tsx", import.meta.url),
   "utf8",
 );
 const setupWorkspaceSource = readFileSync(
@@ -17,15 +17,15 @@ const workPatternStudioSource = readFileSync(
   "utf8",
 );
 const workforceSource = readFileSync(
-  new URL("./components/WorkforceHrWorkspace.tsx", import.meta.url),
+  new URL("../people/components/WorkforceOperationsWorkspace.tsx", import.meta.url),
   "utf8",
 );
 const workforceDirectorySource = readFileSync(
-  new URL("./components/WorkforcePeopleDirectory.tsx", import.meta.url),
+  new URL("../people/components/WorkforcePeopleDirectory.tsx", import.meta.url),
   "utf8",
 );
 const workforceDirectoryStyles = readFileSync(
-  new URL("./components/workforce-people-directory.css", import.meta.url),
+  new URL("../people/components/workforce-people-directory.css", import.meta.url),
   "utf8",
 );
 const shellSource = readFileSync(
@@ -33,7 +33,7 @@ const shellSource = readFileSync(
   "utf8",
 );
 const permissionHookSource = readFileSync(
-  new URL("./hooks/useWorkforcePermissions.ts", import.meta.url),
+  new URL("../../hooks/useWorkforcePermissions.ts", import.meta.url),
   "utf8",
 );
 const workforceServiceSource = readFileSync(
@@ -56,10 +56,10 @@ const layoutSafetySource = readFileSync(
 describe("rostering setup experience", () => {
   it("routes Setup and Workforce through the replacement lazy workspaces", () => {
     expect(setupPageSource).toContain("LazyRosteringSetupWorkspace");
-    expect(setupPageSource).toContain("LazyWorkforceHrWorkspace");
+    expect(setupPageSource).not.toContain("LazyWorkforceHrWorkspace");
     expect(setupPageSource).toContain('eyebrow="Guided setup"');
     expect(setupPageSource).toContain('title="Roster setup"');
-    expect(setupPageSource).toContain('get("section") === "workforce"');
+    expect(setupPageSource).not.toContain('get("section") === "workforce"');
     expect(setupPageSource).not.toContain("LazyRosterPeriodQuickActions");
     expect(setupPageSource).not.toContain("LazyRosterRuleQuickEditor");
     expect(setupPageSource).not.toContain("LazyUnifiedRosterSettings");
@@ -99,19 +99,11 @@ describe("rostering setup experience", () => {
     expect(workforceSource).toContain("dashboard.can_approve_timesheet_supervisor");
     expect(workforceSource).toContain("dashboard.can_approve_timesheet_hr");
     expect(workforceSource).toContain("dashboard.attendance_exceptions.map");
-    expect(workforceSource).toContain("listWorkforceHrPeople");
-    expect(workforceSource).toContain("Showing {people.length} of {total}");
-    expect(workforceSource).toContain("roster_assignment_id");
   });
 
   it("gates Workforce and Setup navigation with effective server permissions", () => {
     expect(shellSource).toContain("useWorkforcePermissions");
-    expect(shellSource).toContain('requiredPermissions: ["workforce.view_sensitive"]');
     expect(shellSource).toContain("livePermissions.includes(permission)");
-    expect(setupPageSource).toContain('includes("workforce.view_sensitive")');
-    expect(setupPageSource).toContain("permissionsQuery.isSuccess && !canView");
-    expect(setupPageSource).toContain("Could not verify Workforce access");
-    expect(setupPageSource).toContain("Waiting for the server to verify Workforce access");
     expect(permissionHookSource).toContain('["workforce", "permissions", "current"]');
     expect(permissionHookSource).toContain('networkMode: "online"');
     expect(permissionHookSource).toContain('refetchOnMount: "always"');

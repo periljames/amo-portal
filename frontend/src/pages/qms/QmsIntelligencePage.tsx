@@ -30,6 +30,7 @@ import {
 } from "../../services/qmsIntelligence";
 import "../../styles/qms-intelligence.css";
 import QualityAuditHandoffHost from "../../components/QMS/QualityAuditHandoffHost";
+import QualityAssistant from "../../components/QMS/QualityAssistant";
 
 type Props = { amoCode: string };
 
@@ -154,6 +155,7 @@ const QmsIntelligencePage: React.FC<Props> = ({ amoCode }) => {
 
   return (
     <main className="qms-intelligence" aria-label="Quality Intelligence workspace">
+      <QualityAssistant amoCode={amoCode} purpose="PLANNING" />
       <header className="qms-intelligence__hero">
         <div><span>Quality Intelligence</span><h1>Surveillance priorities & assurance impact</h1><p>See where Quality should focus next and why. Every planning factor is deterministic, source-attributed and reviewable; no predictive compliance probability is generated.</p></div>
         <div className="qms-intelligence__actions"><button type="button" onClick={() => void configureAndEvaluate()} disabled={busy}><ScanSearch size={16} aria-hidden="true" /> {busy ? "Evaluating…" : "Evaluate signals"}</button><button type="button" onClick={() => void load()} disabled={loading}><RefreshCw size={16} aria-hidden="true" /> Refresh</button></div>

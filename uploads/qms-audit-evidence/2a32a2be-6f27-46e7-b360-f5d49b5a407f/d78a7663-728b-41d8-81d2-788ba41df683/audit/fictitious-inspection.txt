@@ -1,0 +1,6 @@
+FICTITIOUS LOCAL ACCEPTANCE RECORD - NOT OPERATIONAL EVIDENCE
+Item: TEST-VALVE-001
+Inspection date: 2026-12-03
+Result: visual examination satisfactory
+Inspector signature: [not provided]
+This record is deliberately unsigned for AI review verification.

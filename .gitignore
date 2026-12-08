@@ -3,7 +3,7 @@
 var/artifacts/
 backend/uploads/quality/authorizations/
 
-# Python runtime and test caches
+# Python runtime and test cachesc
 __pycache__/
 *.py[cod]
 .pytest_cache/

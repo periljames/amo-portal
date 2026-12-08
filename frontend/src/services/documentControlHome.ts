@@ -57,7 +57,7 @@ async function fetchWorkFeed(tenant: string, suffix: string): Promise<DocumentCo
     } catch {
       // Keep the operational fallback message.
     }
-    throw new Error(message);
+    throw Object.assign(new Error(message), { status: response.status });
   }
   return response.json() as Promise<DocumentControlMyWorkResponse>;
 }
@@ -78,10 +78,10 @@ const PRIORITY_ORDER: Record<string, number> = {
   LOW: 5,
 };
 
-export async function getDocumentControlMyWork(tenant: string): Promise<DocumentControlMyWorkResponse> {
+export async function getDocumentControlMyWork(tenant: string, includeControlWork = false): Promise<DocumentControlMyWorkResponse> {
   const [coreResult, externalResult, retentionResult] = await Promise.allSettled([
     fetchWorkFeed(tenant, "my-work"),
-    fetchWorkFeed(tenant, "external-source-work"),
+    includeControlWork ? fetchWorkFeed(tenant, "external-source-work") : Promise.resolve({ items: [], limit: 0 }),
     listDocumentRetentionWork(tenant),
   ]);
   if (coreResult.status === "rejected") throw coreResult.reason;
@@ -89,8 +89,8 @@ export async function getDocumentControlMyWork(tenant: string): Promise<Document
   const external = externalResult.status === "fulfilled" ? externalResult.value : { items: [] };
   const retention = retentionResult.status === "fulfilled" ? retentionResult.value : [];
   const warnings = [
-    ...(externalResult.status === "rejected" ? ["External-source tasks could not be refreshed."] : []),
-    ...(retentionResult.status === "rejected" ? ["Retention tasks could not be refreshed."] : []),
+    ...(externalResult.status === "rejected" && externalResult.reason?.status !== 403 ? ["External-source tasks could not be refreshed."] : []),
+    ...(retentionResult.status === "rejected" && retentionResult.reason?.status !== 403 ? ["Retention tasks could not be refreshed."] : []),
   ];
   const retentionItems: DocumentControlMyWorkItem[] = retention.map((item) => {
     const parts = item.title.split(" · ");

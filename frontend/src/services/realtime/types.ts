@@ -34,6 +34,7 @@ export type RealtimeEnvelope = {
 export type BrokerState = "connected" | "reconnecting" | "offline";
 
 export type RealtimeTokenResponse = {
+  mqtt_enabled?: boolean;
   token: string;
   broker_ws_url: string;
   client_id: string;

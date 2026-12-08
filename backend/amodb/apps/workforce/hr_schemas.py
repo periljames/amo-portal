@@ -161,6 +161,7 @@ class HrDefaultDayBatchResult(HrSchema):
 
 
 class HrOvertimeRequestRead(HrSchema):
+    decision_stage: Optional[Literal["SUPERVISOR", "HR"]] = None
     id: str
     amo_id: str
     user_id: str

@@ -6,6 +6,20 @@ from types import SimpleNamespace
 from amodb.apps.workforce import models, pay_policy, timesheet_pay_policy
 
 
+def test_extra_attendance_below_weekly_threshold_has_ordinary_pay_bucket():
+    segments = timesheet_pay_policy.split_pay_segments(
+        minutes=120,
+        base_category=models.TimesheetCategory.OVERTIME,
+        is_public_holiday=False,
+        is_protected_rest_day=False,
+        ordinary_minutes_before=480,
+        normal_weekly_limit=2400,
+    )
+    assert [(row.minutes, row.category, row.classification) for row in segments] == [
+        (120, models.TimesheetCategory.ORDINARY, pay_policy.DutyPayClassification.NORMAL_DUTY),
+    ]
+
+
 def test_normal_hours_crossing_splits_only_excess_into_ordinary_ot():
     segments = timesheet_pay_policy.split_pay_segments(
         minutes=180,

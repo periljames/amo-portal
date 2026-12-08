@@ -63,6 +63,7 @@ class RealtimeEnvelope(BaseModel):
 
 
 class RealtimeTokenResponse(BaseModel):
+    mqtt_enabled: bool = True
     token: str
     broker_ws_url: str
     client_id: str

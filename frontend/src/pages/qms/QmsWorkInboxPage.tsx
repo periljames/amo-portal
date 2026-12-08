@@ -16,7 +16,7 @@ type WorkItem = { id: string; record_id: string; source: string; source_label: s
 type WorkList = { items: WorkItem[]; total: number; offset: number; limit: number; source_errors: { source: string; message: string }[] };
 type Summary = { assigned_to_me: number; approvals: number; overdue: number; completed: number; source_errors: { source: string; message: string }[] };
 const titles: Record<string, string> = {
-  "assigned-to-me": "Assigned to me", approvals: "Management approvals", overdue: "Overdue work",
+  "assigned-to-me": "Assigned to me", approvals: "My assigned approvals", overdue: "Overdue work",
   watching: "Watching", completed: "Completed work",
 };
 const sources = [
@@ -172,13 +172,13 @@ export default function QmsWorkInboxPage() {
         <section className="qms-inbox__panel" aria-labelledby="qms-inbox-list-title">
           <div className="qms-inbox__panel-heading">
             <div><h2 id="qms-inbox-list-title">{titles[view] || "Quality work"}</h2>
-              <p>{view === "approvals" ? "Permission-authorised decisions. This may be a shared management queue rather than an individual assignment." :
+              <p>{view === "approvals" ? "Durable review assignments addressed to you. Every decision is rechecked against current appointment, scope and authority." :
                 view === "watching" ? "Following never changes ownership or review authority." :
                 "Open the authoritative source record to perform governed actions."}</p></div>
             <div className="qms-inbox__filters">
               <label>Search work<input type="search" value={search} maxLength={80}
                 placeholder="Search titles" onChange={event => setSearch(event.target.value)} /></label>
-              <CollapsibleFilters label="Work filters" active={[source,dueFilter!=="all",sort!=="priority"].filter(Boolean).length}><label>Quality source<select aria-label="Quality source" value={source}
+              <CollapsibleFilters label="Work filters" active={[source,dueFilter!=="all",sort!=="priority"].filter(Boolean).length}><label>Quality source<select disabled={view === "approvals"} aria-label="Quality source" value={view === "approvals" ? "" : source}
                 onChange={event => update({ source: event.target.value, offset: null })}>
                 {sources.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select></label>
@@ -218,10 +218,10 @@ export default function QmsWorkInboxPage() {
                   <span>{due.date}</span>{due.timing && <strong>{due.timing}</strong>}</div>
                 <div className="qms-inbox__item-actions">
                   <Link className="qms-inbox__open" to={item.route}>Open workflow</Link>
-                  <button type="button" disabled={!!busy} onClick={() => void toggle(item)}
+                  {view !== "approvals" && <button type="button" disabled={!!busy} onClick={() => void toggle(item)}
                     aria-label={(item.watching ? "Stop watching " : "Watch ") + (item.title || "record")}>
                     {busy === item.id ? "Saving…" : item.watching ? "Unwatch" : "Watch"}
-                  </button>
+                  </button>}
                 </div>
               </article>;
             })}

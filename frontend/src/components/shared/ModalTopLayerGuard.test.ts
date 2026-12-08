@@ -8,7 +8,7 @@ const main = readFileSync(new URL("../../main.tsx", import.meta.url), "utf8");
 const routeGate = readFileSync(new URL("../QMS/QualityEnhancementsRouteGate.tsx", import.meta.url), "utf8");
 const standaloneManuals = readFileSync(new URL("../../standalone/manuals-main.tsx", import.meta.url), "utf8");
 const workforce = readFileSync(
-  new URL("../../pages/rostering/components/WorkforceHrWorkspace.tsx", import.meta.url),
+  new URL("../../pages/people/components/WorkforcePeopleDirectory.tsx", import.meta.url),
   "utf8",
 );
 
@@ -54,7 +54,7 @@ describe("portal-wide modal top layer", () => {
   });
 
   it("covers the Workforce contract and decision dialogs that exposed the defect", () => {
-    expect(workforce).toContain('className="hr-decision hr-contract-editor"');
+    expect(workforce).toContain('className="workforce-directory__dialog workforce-directory__contract"');
     expect(workforce).toContain('aria-modal="true"');
     expect(guard).toContain("MODAL_SELECTOR");
     expect(guardCss).toContain(".portal-modal-top-layer--surface");

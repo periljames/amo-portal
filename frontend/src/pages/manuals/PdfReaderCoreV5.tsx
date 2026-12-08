@@ -1,4 +1,6 @@
 import {
+  memo,
+  useDeferredValue,
   useCallback,
   useEffect,
   useMemo,
@@ -23,7 +25,10 @@ import PdfReaderCoreV4, {
   type PdfReaderNavigationRequest,
   type PdfReaderOutlineItem,
 } from "./PdfReaderCoreV4";
+import type { PdfSearchResult } from "./pdfReaderEngine";
 import "./pdfReaderNavigatorV5.css";
+
+const MemoizedPdfReader = memo(PdfReaderCoreV4);
 
 type NavigatorTab = "contents" | "pages" | "search";
 
@@ -59,17 +64,17 @@ function matchingOutline(
 ): ReaderNavigationItem[] {
   const query = rawQuery.trim().toLocaleLowerCase();
   if (!query) return items;
-  const direct = new Set(
-    items
-      .filter((item) => item.title.toLocaleLowerCase().includes(query))
-      .map((item) => item.id),
-  );
-  if (!direct.size) return [];
-
-  return items.filter((item) => (
-    direct.has(item.id)
-    || [...direct].some((id) => id.startsWith(`${item.id}-`))
-  ));
+  const matches = new Set<string>();
+  for (const item of items) {
+    if (!item.title.toLocaleLowerCase().includes(query)) continue;
+    matches.add(item.id);
+    let parent = item.id.lastIndexOf("-");
+    while (parent > 0) {
+      matches.add(item.id.slice(0, parent));
+      parent = item.id.lastIndexOf("-", parent - 1);
+    }
+  }
+  return items.filter((item) => matches.has(item.id));
 }
 
 function activeOutlineItem(
@@ -84,8 +89,8 @@ function activeOutlineItem(
 }
 
 function initialNavigationOpen(): boolean {
-  if (typeof window === "undefined") return true;
-  return !window.matchMedia(MOBILE_NAV_QUERY).matches;
+  // Reading is the primary task; Contents/Search are one toolbar click away.
+  return false;
 }
 
 function clearReaderHash(): void {
@@ -98,6 +103,8 @@ export default function PdfReaderCoreV5(props: PdfReaderCoreProps) {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const pageListRef = useRef<HTMLDivElement | null>(null);
   const tokenRef = useRef(Date.now());
+  const localSearchRef = useRef<((query: string, signal: AbortSignal) => Promise<PdfSearchResult[]>) | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
   const scaleSettleTimerRef = useRef<number | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(initialNavigationOpen);
   const [tab, setTab] = useState<NavigatorTab>("contents");
@@ -122,9 +129,10 @@ export default function PdfReaderCoreV5(props: PdfReaderCoreProps) {
     ...fallbackOutline.map((item) => item.page),
   );
   const outline = nativeOutline.length ? nativeOutline : fallbackOutline;
+  const deferredTocFilter = useDeferredValue(tocFilter);
   const filteredOutline = useMemo(
-    () => matchingOutline(outline, tocFilter),
-    [outline, tocFilter],
+    () => matchingOutline(outline, deferredTocFilter),
+    [outline, deferredTocFilter],
   );
   const activeOutline = useMemo(
     () => activeOutlineItem(outline, currentPage),
@@ -146,6 +154,8 @@ export default function PdfReaderCoreV5(props: PdfReaderCoreProps) {
 
   const ownNavigate = useCallback((page: number) => {
     if (!Number.isInteger(page) || page < 1) return;
+    // A previous native PDF link must not compete with this Contents/Pages command.
+    clearReaderHash();
     tokenRef.current = Math.max(Date.now(), tokenRef.current + 1);
     setInternalNavigation({ page, token: tokenRef.current });
     closeMobileNavigation();
@@ -293,23 +303,48 @@ export default function PdfReaderCoreV5(props: PdfReaderCoreProps) {
   const runIndexedSearch = async (): Promise<void> => {
     const value = query.trim();
     if (value.length < 2) return;
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
     setSearchBusy(true);
     setSearchError("");
     try {
-      const results = await searchPublicationReader(
+      const results = navigator.onLine === false && localSearchRef.current
+        ? (await localSearchRef.current(value, controller.signal)).map((row) => ({ section_id: row.id, anchor_slug: "", heading: `Page ${row.page}`, level: 1, page_start: row.page, snippet: row.snippet }))
+        : await searchPublicationReader(
         props.identity.tenant,
         props.identity.manualId,
         props.identity.revisionId,
         value,
       );
+      if (controller.signal.aborted) return;
       setSearchResults(results);
     } catch (error) {
+      if (controller.signal.aborted) return;
       setSearchResults([]);
       setSearchError(error instanceof Error ? error.message : "Publication search failed.");
     } finally {
-      setSearchBusy(false);
+      if (searchAbortRef.current === controller) setSearchBusy(false);
     }
   };
+
+  // Navigator/filter updates must not reconcile the PDF canvas tree.
+  const callbacksRef = useRef(props);
+  callbacksRef.current = props;
+  const handlePageChange = useCallback((page: number) => {
+    setCurrentPage(page);
+    setInternalNavigation((current) => current?.page === page ? null : current);
+    callbacksRef.current.onPageChange?.(page);
+  }, []);
+  const handleDocumentSearchReady = useCallback((search: (query: string, signal: AbortSignal) => Promise<PdfSearchResult[]>) => {
+    localSearchRef.current = search;
+    callbacksRef.current.onDocumentSearchReady?.(search);
+  }, []);
+  useEffect(() => () => { searchAbortRef.current?.abort(); localSearchRef.current = null; }, [props.fileUrl]);
+  const handleOutlineReady = useCallback((items: PdfReaderOutlineItem[]) => {
+    setNativeOutline(items.map((item) => ({ ...item, source: "PDF" as const })));
+    callbacksRef.current.onOutlineReady?.(items);
+  }, []);
 
   return (
     <div
@@ -504,18 +539,12 @@ export default function PdfReaderCoreV5(props: PdfReaderCoreProps) {
       ) : null}
 
       <div className="pdfv5-reader-host">
-        <PdfReaderCoreV4
+        <MemoizedPdfReader
           {...props}
           navigationRequest={effectiveNavigation}
-          onPageChange={(page) => {
-            setCurrentPage(page);
-            if (internalNavigation?.page === page) setInternalNavigation(null);
-            props.onPageChange?.(page);
-          }}
-          onOutlineReady={(items) => {
-            setNativeOutline(items.map((item) => ({ ...item, source: "PDF" as const })));
-            props.onOutlineReady?.(items);
-          }}
+          onPageChange={handlePageChange}
+          onOutlineReady={handleOutlineReady}
+          onDocumentSearchReady={handleDocumentSearchReady}
         />
       </div>
     </div>

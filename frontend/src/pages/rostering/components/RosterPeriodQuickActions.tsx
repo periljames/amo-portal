@@ -24,7 +24,7 @@ import type {
   RosterAmendmentType,
 } from "../../../types/rostering";
 import { errorMessage, newIdempotencyKey } from "../rosterUi";
-import { useWorkforcePermissions } from "../hooks/useWorkforcePermissions";
+import { useWorkforcePermissions } from "../../../hooks/useWorkforcePermissions";
 import { StatusPill } from "./RosterShell";
 
 type PeriodDraft = {

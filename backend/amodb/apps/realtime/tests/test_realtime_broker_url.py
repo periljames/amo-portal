@@ -1,6 +1,26 @@
 from starlette.requests import Request
 
 from amodb.apps.realtime.services import resolve_broker_ws_url
+from amodb.apps.realtime.services import issue_connect_token
+from types import SimpleNamespace
+import pytest
+
+
+@pytest.mark.parametrize("configured,enabled", [
+    (None, False), ("", False), ("  ", False),
+    ("UNKNOWN__FILL_ME", False), ("wss://broker.example.com/mqtt", True),
+])
+def test_connect_token_only_enables_explicit_browser_broker(monkeypatch, configured, enabled):
+    if configured is None:
+        monkeypatch.delenv("MQTT_BROKER_WS_URL", raising=False)
+    else:
+        monkeypatch.setenv("MQTT_BROKER_WS_URL", configured)
+    records = []
+    db = SimpleNamespace(add=records.append, commit=lambda: None)
+    result = issue_connect_token(db, user=SimpleNamespace(id="user-1", amo_id="tenant-1"))
+    assert result.mqtt_enabled is enabled
+    assert result.amo_id == "tenant-1"
+    assert records[0].user_id == "user-1"
 
 
 def _request(host: str, scheme: str = "http") -> Request:

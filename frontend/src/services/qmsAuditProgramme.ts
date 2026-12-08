@@ -105,6 +105,7 @@ export type AuditProgrammeReadiness = {
 };
 
 export type AuditProgramme = {
+  approval_workflow?: { id: string; status: string; revision: string; stage: string; stage_label: string; stage_capability: string; available_actions: string[]; blocked_reason: string | null; reviewer_user_ids: string[] } | null;
   id: string;
   programme_ref: string;
   programme_series: string;
@@ -556,13 +557,15 @@ export function transitionAuditProgramme(
   programmeId: string,
   targetStatus: AuditProgrammeStatus,
   reason: string,
+  expectedRevision?: string,
 ): Promise<AuditProgramme> {
   return apiRequest(
     qmsPath(
       amoCode,
       `/audit-programmes/${encodeURIComponent(programmeId)}/transitions`,
     ),
-    jsonOptions("POST", { target_status: targetStatus, reason }),
+    { ...jsonOptions("POST", { target_status: targetStatus, reason, expected_revision: expectedRevision }),
+      timeoutMs: 90_000, offline: { queueMutation: false, allowStaleFallback: false } },
   );
 }
 
@@ -571,10 +574,12 @@ export function reviewAuditProgramme(
   programmeId: string,
   decision: "FORWARD" | "RETURN",
   reason: string,
+  expectedRevision?: string,
 ): Promise<AuditProgramme> {
   return apiRequest(
     qmsPath(amoCode, `/audit-programmes/${encodeURIComponent(programmeId)}/quality-review`),
-    jsonOptions("POST", { decision, reason }),
+    { ...jsonOptions("POST", { decision, reason, expected_revision: expectedRevision }),
+      timeoutMs: 90_000, offline: { queueMutation: false, allowStaleFallback: false } },
   );
 }
 

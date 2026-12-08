@@ -7,7 +7,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from amodb.database import get_read_db
+from amodb.database import get_read_db, get_write_db
+from .ai_assistance import QualityAssistRequest, assist_quality
 
 from .assurance_case_models import QualityAssuranceCase, QualityEffectivenessPlan
 from .audit_programme_models import QualityAuditProgrammeItem, QualityAuditUniverseItem
@@ -21,6 +22,15 @@ from .people_models import QualityPrivilege
 from .tenant_security import TenantContext, require_quality_permission, set_postgres_tenant_context
 
 router = APIRouter(prefix="/intelligence", tags=["Quality intelligence"])
+
+
+@router.post("/assist")
+def quality_assistance(
+    payload: QualityAssistRequest,
+    ctx: TenantContext = Depends(require_quality_permission("qms.audit.view")),
+    db: Session = Depends(get_write_db),
+) -> dict[str, Any]:
+    return assist_quality(db, ctx=ctx, payload=payload)
 
 _RANK = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 

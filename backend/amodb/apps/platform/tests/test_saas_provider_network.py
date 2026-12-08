@@ -1,11 +1,29 @@
 from __future__ import annotations
 
 import socket
+import ssl
+import urllib.request
 from unittest.mock import MagicMock
 
 import pytest
 
 from amodb.apps.platform import saas_provider_network, saas_providers
+
+
+def test_https_adapter_uses_verified_context_without_removed_python_private_fields(monkeypatch):
+    monkeypatch.setattr(saas_provider_network, "_endpoint", lambda *_args: ("https", "api.openai.com", 443, "93.184.216.34"))
+    context = ssl.create_default_context()
+    handler = saas_provider_network._SafeHTTPSHandler(context=context)
+    captured = {}
+    def do_open(factory, request, **kwargs):
+        captured.update(kwargs)
+        connection = factory("api.openai.com", **kwargs)
+        assert connection._pinned_ip == "93.184.216.34"
+        return "ready"
+    monkeypatch.setattr(handler, "do_open", do_open)
+    assert handler.https_open(urllib.request.Request("https://api.openai.com/v1/responses")) == "ready"
+    assert captured["context"].check_hostname is True
+    assert captured["context"].verify_mode == ssl.CERT_REQUIRED
 
 
 def _addr(address: str, port: int = 443):

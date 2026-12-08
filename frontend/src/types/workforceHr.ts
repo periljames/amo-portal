@@ -74,6 +74,7 @@ export type HrDefaultDayBatchResult = {
   assigned_count: number; already_assigned_count: number; ineligible_count: number; skipped_conflict_count: number;
 };
 export type HrOvertimeRequest = {
+  decision_stage?: "SUPERVISOR" | "HR" | null;
   id: string; amo_id: string; user_id: string; user_full_name?: string | null; roster_assignment_id?: string | null;
   starts_at: string; ends_at: string; requested_minutes: number; reason: string;
   status: "DRAFT" | "SUBMITTED" | "SUPERVISOR_APPROVED" | "HR_APPROVED" | "REJECTED" | "CANCELLED";

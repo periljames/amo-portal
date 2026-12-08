@@ -1,3 +1,4 @@
+import { useNavigate, useParams } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { addDays, format, parseISO, subDays } from "date-fns";
@@ -37,13 +38,11 @@ import {
 import {
   createAttendanceEvent,
   cancelLeaveRequest,
-  createLeaveRequest,
   downloadAttendanceExport,
   downloadLeaveRequestsExport,
   getAttendanceSummary,
   listLeaveBalances,
   listLeaveRequests,
-  listLeaveTypes,
   listTimesheets,
   submitLeaveRequest,
 } from "../../../services/workforce";
@@ -167,6 +166,8 @@ function AttendanceButton({
 }
 
 export function MyRosterWorkspace() {
+  const navigate = useNavigate();
+  const { amoCode = "" } = useParams();
   const queryClient = useQueryClient();
   const user = getCachedUser();
   const userId = String((user as { id?: string } | null)?.id || "");
@@ -176,12 +177,6 @@ export function MyRosterWorkspace() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [localAttendanceMode, setLocalAttendanceMode] = useState<AttendanceMode | null>(null);
-  const [leaveOpen, setLeaveOpen] = useState(false);
-  const [leaveTypeId, setLeaveTypeId] = useState("");
-  const [leaveStart, setLeaveStart] = useState(range.from);
-  const [leaveEnd, setLeaveEnd] = useState(range.from);
-  const [leaveReason, setLeaveReason] = useState("");
-  const [leaveAttachmentReference, setLeaveAttachmentReference] = useState("");
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [calendarSetupStarted, setCalendarSetupStarted] = useState(false);
   const calendarStorageKey = calendarLinkStorageKey(userId);
@@ -232,11 +227,6 @@ export function MyRosterWorkspace() {
     queryFn: () => getMyRoster(range),
     staleTime: SHORT_STALE_MS,
     placeholderData: keepPreviousData,
-  });
-  const leaveTypesQuery = useQuery({
-    queryKey: ["rostering", "self-service", "leave-types"],
-    queryFn: () => listLeaveTypes(false),
-    staleTime: REFERENCE_STALE_MS,
   });
   const balancesQuery = useQuery({
     queryKey: balancesKey,
@@ -297,16 +287,12 @@ export function MyRosterWorkspace() {
   });
 
   const roster = rosterQuery.data || null;
-  const leaveTypes = leaveTypesQuery.data || [];
-  const eligibleLeaveTypes = leaveTypes.filter((type) => type.eligible);
   const balances = useMemo(() => balancesQuery.data || [], [balancesQuery.data]);
   const requests = useMemo(() => requestsQuery.data?.items || [], [requestsQuery.data?.items]);
   const attendance = attendanceQuery.data || null;
   const currentAttendance = currentAttendanceQuery.data || null;
   const timesheets = timesheetsQuery.data?.items || [];
   const calendarSubscription = calendarActive ? calendarQuery.data || null : null;
-  const effectiveLeaveTypeId = leaveTypeId || eligibleLeaveTypes[0]?.id || "";
-  const selectedLeaveType = leaveTypes.find((type) => type.id === effectiveLeaveTypeId) || null;
   const mode = useMemo(
     () => localAttendanceMode || currentAttendance?.current_state || attendanceMode(currentAttendance?.events || []),
     [currentAttendance?.current_state, currentAttendance?.events, localAttendanceMode],
@@ -334,7 +320,6 @@ export function MyRosterWorkspace() {
   );
 
   const refreshing = rosterQuery.isFetching
-    || leaveTypesQuery.isFetching
     || balancesQuery.isFetching
     || requestsQuery.isFetching
     || attendanceQuery.isFetching
@@ -342,8 +327,7 @@ export function MyRosterWorkspace() {
     || timesheetsQuery.isFetching
     || calendarStatusQuery.isFetching
     || calendarQuery.isFetching;
-  const supplementalError = leaveTypesQuery.error
-    || balancesQuery.error
+  const supplementalError = balancesQuery.error
     || requestsQuery.error
     || attendanceQuery.error
     || currentAttendanceQuery.error
@@ -380,7 +364,6 @@ export function MyRosterWorkspace() {
     setActionNotice(null);
     const refreshes: Array<Promise<unknown>> = [
       rosterQuery.refetch(),
-      leaveTypesQuery.refetch(),
       balancesQuery.refetch(),
       requestsQuery.refetch(),
       attendanceQuery.refetch(),
@@ -453,46 +436,6 @@ export function MyRosterWorkspace() {
         setActionNotice(`${eventType.replace(/_/g, " ").toLowerCase()} saved on this device. It will be confirmed automatically when the server returns.`);
         return;
       }
-      setActionError(errorMessage(reason));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const requestLeave = async () => {
-    if (!effectiveLeaveTypeId || !leaveStart || !leaveEnd || leaveEnd < leaveStart) {
-      setActionError("Select a leave type and valid dates before submitting.");
-      return;
-    }
-    if (selectedLeaveType?.requires_attachment && !leaveAttachmentReference.trim()) {
-      setActionError("This leave type requires an attachment or document reference.");
-      return;
-    }
-    setBusy("leave");
-    setActionError(null);
-    try {
-      const startsAt = new Date(`${leaveStart}T00:00:00`).toISOString();
-      const endDate = new Date(`${leaveEnd}T00:00:00`);
-      endDate.setDate(endDate.getDate() + 1);
-      await createLeaveRequest({
-        leave_type_id: effectiveLeaveTypeId,
-        starts_at: startsAt,
-        ends_at: endDate.toISOString(),
-        reason: leaveReason || null,
-        attachment_reference: leaveAttachmentReference.trim() || null,
-        submit_immediately: true,
-      });
-      setLeaveOpen(false);
-      setLeaveReason("");
-      setLeaveAttachmentReference("");
-      await Promise.allSettled([
-        requestsQuery.refetch(),
-        balancesQuery.refetch(),
-        rosterQuery.refetch(),
-        queryClient.invalidateQueries({ queryKey: ["workforce", "hr"] }),
-        queryClient.invalidateQueries({ queryKey: ["rostering", "planner"] }),
-      ]);
-    } catch (reason) {
       setActionError(errorMessage(reason));
     } finally {
       setBusy(null);
@@ -744,7 +687,7 @@ export function MyRosterWorkspace() {
         <button
           type="button"
           className="wr-button wr-button--primary"
-          onClick={() => setLeaveOpen((value) => !value)}
+          onClick={() => navigate(`/maintenance/${encodeURIComponent(amoCode)}/my-work/leave`)}
         >
           <CalendarPlus size={16} /> Request leave
         </button>
@@ -798,37 +741,6 @@ export function MyRosterWorkspace() {
           tone={roster.acknowledgement_required_version_ids.length ? "warning" : "good"}
         />
       </section>
-
-      {leaveOpen ? (
-        <section className="wr-panel wr-panel--form">
-          <div className="wr-section-heading">
-            <div><span className="wr-eyebrow">Employee request</span><h2>Request leave</h2></div>
-          </div>
-          <div className="wr-form-grid wr-form-grid--inline">
-            <label>
-              <span>Leave type</span>
-              <select
-                value={effectiveLeaveTypeId}
-                onChange={(event) => setLeaveTypeId(event.target.value)}
-              >
-                {leaveTypes.map((type) => (
-                  <option key={type.id} value={type.id} disabled={!type.eligible}>{type.name}{type.eligible ? "" : " — not eligible"}</option>
-                ))}
-              </select>
-            </label>
-            <label><span>Starts</span><input type="date" value={leaveStart} onChange={(event) => setLeaveStart(event.target.value)} /></label>
-            <label><span>Ends</span><input type="date" value={leaveEnd} onChange={(event) => setLeaveEnd(event.target.value)} /></label>
-            <label className="wr-span-2"><span>Reason</span><input value={leaveReason} onChange={(event) => setLeaveReason(event.target.value)} placeholder="Optional context for approvers" /></label>
-            {selectedLeaveType?.requires_attachment ? <label className="wr-span-2"><span>Attachment or document reference</span><input value={leaveAttachmentReference} onChange={(event) => setLeaveAttachmentReference(event.target.value)} placeholder="Document ID, secure file reference or URL" required /></label> : null}
-          </div>
-          {!eligibleLeaveTypes.length ? <div className="wr-inline-warning" role="status">No leave type is currently available for your personnel profile. Ask HR to confirm your profile details and leave eligibility.</div> : null}
-          <p className="wr-form-note">Requested hours are calculated from your effective work pattern and contracted daily hours; off days are not charged as 24-hour leave.</p>
-          <div className="wr-actions wr-actions--end">
-            <button type="button" className="wr-button wr-button--secondary" onClick={() => setLeaveOpen(false)}>Cancel</button>
-            <button type="button" className="wr-button wr-button--primary" onClick={() => void requestLeave()} disabled={busy === "leave" || !selectedLeaveType?.eligible}><Send size={16} /> Submit request</button>
-          </div>
-        </section>
-      ) : null}
 
       <div className="wr-two-column wr-two-column--wide">
         <section className="wr-panel">

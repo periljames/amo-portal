@@ -446,6 +446,7 @@ def create_user(
     data: schemas.UserCreate,
     *,
     allow_standing_admin: bool = False,
+    commit: bool = True,
 ) -> models.User:
     email = _normalise_email(data.email)
     staff_code = _normalise_staff_code(data.staff_code)
@@ -585,8 +586,11 @@ def create_user(
     else:
         access_control.assign_default_profile_for_role(db, user=user)
     sync_regulated_postholder_assignment(db, user)
-    db.commit()
-    db.refresh(user)
+    if commit:
+        db.commit()
+        db.refresh(user)
+    else:
+        db.flush()
     return user
 
 

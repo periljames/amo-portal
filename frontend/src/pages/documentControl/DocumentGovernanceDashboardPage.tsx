@@ -104,7 +104,7 @@ export default function DocumentGovernanceDashboardPage() {
       const summary = await getDocumentControlDashboard(tenant);
       setDashboard(summary);
 
-      const requests: Array<Promise<unknown>> = [getDocumentControlMyWork(tenant)];
+      const requests: Array<Promise<unknown>> = [getDocumentControlMyWork(tenant, summary.capabilities.control)];
       if (summary.capabilities.control) requests.push(getGovernanceDashboard(tenant));
       const results = await Promise.allSettled(requests);
 
@@ -179,10 +179,11 @@ export default function DocumentGovernanceDashboardPage() {
 
   return (
     <DocumentControlShell
-      title="Document Control"
-      eyebrow="HOME / MY WORK"
-      subtitle="Your assigned document work, real control exceptions and time-bound obligations in one operational view."
+      title={dashboard?.capabilities.admin_all ? "Document administration" : canControl ? "Document control desk" : "My documents"}
+      eyebrow={dashboard?.capabilities.admin_all ? "ADMIN WORKSPACE" : canControl ? "DOCUMENT CONTROL OFFICER" : "DOCUMENTS & ASSIGNED WORK"}
+      subtitle={canControl ? "Changes, distribution and outstanding control work." : "Read issued documents and complete your assigned reviews or acknowledgements."}
       canControl={canControl}
+      canConfigure={Boolean(dashboard?.capabilities.configure)}
       actions={<>
         <button type="button" className={canControl ? "dc-button" : "dc-button dc-button--primary"} onClick={() => navigate(`${basePath}/library`)}><BookOpen size={15} /> Open library</button>
         <button type="button" className="dc-button" onClick={() => void load()}><RefreshCw size={15} /> Refresh</button>
@@ -195,8 +196,8 @@ export default function DocumentGovernanceDashboardPage() {
           {secondaryError ? <div className="dms-home__notice" role="alert"><AlertTriangle size={16} /><span>{secondaryError}</span><button type="button" onClick={() => void load()}>Retry</button></div> : null}
 
           <DocumentControlSection
-            title="Reviews & my work"
-            description="New uploads and workflow decisions you can act on, followed by your assigned obligations. Open Review document to preview the source and submit, approve or return it. Refreshes automatically."
+            title={canControl ? "Control work" : "Assigned to me"}
+            description="Open an item to complete its next action."
             actions={<span className="dms-home__count">{myWork.length}</span>}
           >
             {myWork.length ? (
@@ -215,10 +216,10 @@ export default function DocumentGovernanceDashboardPage() {
                   ))}</tbody>
                 </table>
               </div>
-            ) : <DocumentControlEmpty icon={CheckCircle2} title="No assigned work needs action" message="There is currently no change, review, acknowledgement, workflow decision, authority response, temporary revision, external-source assessment, controlled-copy custody or retention/disposition action attributable to you." />}
+            ) : <DocumentControlEmpty icon={CheckCircle2} title="You're up to date" message="No assigned action is outstanding." />}
           </DocumentControlSection>
 
-          {canControl ? (
+          {canControl && exceptionQueues.length > 0 ? (
             <DocumentControlSection
               title="Exceptions"
               description="Control gaps that require resolution. Healthy zero-exception categories stay out of the way."
@@ -232,26 +233,26 @@ export default function DocumentGovernanceDashboardPage() {
             </DocumentControlSection>
           ) : null}
 
-          {canControl ? (
+          {canControl && dueSoon.length > 0 ? (
             <DocumentControlSection title="Due Soon" description="Time-bound Document Control obligations that already exist in the authoritative records.">
               {dueSoon.length ? <div className="dms-home__due-list">{dueSoon.map((item) => <button key={item.id} type="button" onClick={() => navigate(item.path)}><CalendarClock size={16} /><span>{item.label}</span><DocumentControlStatus status={String(item.count)} kind={item.tone} /><ArrowRight size={14} /></button>)}</div> : <DocumentControlEmpty icon={CheckCircle2} title="No due-soon exceptions" message="No overdue acknowledgement, near-expiry temporary revision, due review or external-source check is currently reported." />}
             </DocumentControlSection>
           ) : null}
 
-          {canControl ? (
+          {canControl ? <details className="dc-secondary-controls"><summary>Recent activity</summary>
             <DocumentControlSection title="Recent Changes" description="Latest retained Document Control audit activity.">
               {dashboard.recent_activity.length ? <div className="dms-home__activity">{dashboard.recent_activity.slice(0, 8).map((item) => <article key={item.id}><span><strong>{item.action.replaceAll("_", " ")}</strong><small>{item.entity_type} · {item.entity_id}</small></span><time>{formatDate(item.at)}</time></article>)}</div> : <DocumentControlEmpty icon={CheckCircle2} title="No recent retained activity" message="No recent controlled action is available in the current audit window." />}
             </DocumentControlSection>
-          ) : null}
+          </details> : null}
 
-          <DocumentControlSection title="Quick Actions" description="Go directly to the operational workspace for the job you need to do.">
+          {!canControl && <DocumentControlSection title="Document library" description="Find the current issued information.">
             <div className="dms-home__quick-actions">
               <button type="button" onClick={() => navigate(`${basePath}/library`)}><BookOpen size={16} /><span><strong>Find or read a document</strong><small>Search the controlled library</small></span><ArrowRight size={14} /></button>
               {canControl ? <button type="button" onClick={() => navigate(`${basePath}/changes`)}><ClipboardList size={16} /><span><strong>Manage changes</strong><small>Revision and authority lifecycle</small></span><ArrowRight size={14} /></button> : null}
               {canControl ? <button type="button" onClick={() => navigate(`${basePath}/distribution`)}><Send size={16} /><span><strong>Control distribution</strong><small>Acknowledgements and copy custody</small></span><ArrowRight size={14} /></button> : null}
               {canControl ? <button type="button" onClick={() => navigate(`${basePath}/compliance`)}><ShieldCheck size={16} /><span><strong>Review compliance</strong><small>Reviews, currency and relationships</small></span><ArrowRight size={14} /></button> : null}
             </div>
-          </DocumentControlSection>
+          </DocumentControlSection>}
         </div>
       ) : null}
     </DocumentControlShell>

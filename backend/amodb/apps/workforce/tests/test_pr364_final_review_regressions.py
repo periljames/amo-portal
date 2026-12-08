@@ -13,6 +13,7 @@ def _query_returning(value):
     query.options.return_value = query
     query.filter.return_value = query
     query.with_for_update.return_value = query
+    query.populate_existing.return_value = query
     query.order_by.return_value = query
     query.first.return_value = value
     return query
@@ -176,6 +177,8 @@ def test_leave_minutes_follow_work_pattern_instead_of_charging_24_hour_days(monk
         ]),
     )
 
+    from amodb.apps.workforce import shift_accounting
+    monkeypatch.setattr(shift_accounting, "published_leave_minutes", lambda *a, **k: None)
     requested = services._requested_minutes(
         db,
         amo_id="amo-1",

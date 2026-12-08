@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from amodb.apps.accounts import models as account_models
 from amodb.apps.doc_control import knowledge_models as km
 from amodb.apps.doc_control.knowledge_execution_scope import can_execute_profile, require_execution_scope
-from amodb.apps.doc_control.knowledge_service import create_documentation_record, serialize_execution_profile, serialize_record
+from amodb.apps.doc_control.knowledge_service import create_documentation_record, serialize_execution_profile, serialize_record, _manual_node_type, EXECUTABLE_NODE_TYPES
 from amodb.apps.doc_control.pdf_provenance_overlay import reject_visual_overlays
 from amodb.apps.doc_control.pdfium_service import (
     MAX_PDF_BYTES,
@@ -263,6 +263,7 @@ def _load_direct_context(
     manual_id: str,
     revision_id: str,
     current_user: account_models.User,
+    require_form_execution: bool = False,
 ):
     tenant, manual, revision, control_profile = _load_publication(
         db,
@@ -272,6 +273,8 @@ def _load_direct_context(
         current_user=current_user,
     )
     require_manual_access(current_user, control_profile)
+    if require_form_execution and _manual_node_type(manual, control_profile) not in EXECUTABLE_NODE_TYPES:
+        raise HTTPException(status_code=409, detail="Reference publications are immutable. Use the revision workflow to change a manual, or open a controlled form to create a completed record.")
     execution = _execution_profile(db, str(tenant.amo_id), manual.id)
     return tenant, manual, revision, execution
 
@@ -317,6 +320,7 @@ async def flatten_reader_working_copy(
         manual_id=manual_id,
         revision_id=revision_id,
         current_user=current_user,
+        require_form_execution=True,
     )
     require_execution_scope(current_user, execution)
     if bool(getattr(execution, "requires_signature", False)):
@@ -368,6 +372,7 @@ async def submit_reader_working_copy(
         manual_id=manual_id,
         revision_id=revision_id,
         current_user=current_user,
+        require_form_execution=True,
     )
     if not execution or execution.submission_mode not in _EXECUTABLE_SUBMISSION_MODES:
         raise HTTPException(status_code=409, detail="This controlled resource is not configured for retained-record submission")

@@ -8,11 +8,11 @@ function readSource(relativePath: string): string {
   return readFileSync(new URL(relativePath, import.meta.url), "utf8");
 }
 
-const pagesSource = readSource("./WorkforceRosteringPagesV2.tsx");
+const pagesSource = readSource("./RosteringPages.tsx");
 const shellSource = readSource("./components/RosterShell.tsx");
 const setupSource = readSource("./components/RosteringSetupWorkspace.tsx");
 const studioSource = readSource("./components/WorkPatternStudio.tsx");
-const hrSource = readSource("./components/WorkforceHrWorkspace.tsx");
+const hrSource = readSource("../people/components/WorkforceOperationsWorkspace.tsx");
 const automationServiceSource = readSource("../../services/rosteringAutomation.ts");
 const portalRoutesSource = readSource("../../portalRoutes.tsx");
 
@@ -76,64 +76,24 @@ describe("Rostering setup and Workforce ownership", () => {
     expect(setupSource).not.toContain("downloadPayrollExport");
   });
 
-  it("provides a canonical Workforce and HR workspace", () => {
-    expect(pagesSource).toContain("LazyWorkforceHrWorkspace");
-    expect(hrSource).toContain("People & contracts");
-    expect(hrSource).toContain("Leave");
-    expect(hrSource).toContain("Attendance & time");
-    expect(hrSource).toContain("Work patterns");
-    expect(hrSource).toContain("Reason or decision note");
-    expect(hrSource).toContain("Overtime requests");
-    expect(hrSource).toContain("Supervisor approve");
-    expect(hrSource).toContain("HR approve");
-    expect(hrSource).toContain("decideWorkforceHrOvertime");
-  });
-
-  it("lets live Workforce permission holders reach the permission-aware workspace", () => {
-    expect(portalRoutesSource).toContain('feature === "rostering.settings"');
-    expect(portalRoutesSource).toContain('get("section") === "workforce"');
+  it("uses independent People routes without a roster permission bypass", () => {
+    expect(pagesSource).not.toContain("LazyWorkforceHrWorkspace");
+    expect(portalRoutesSource).toContain('/maintenance/:amoCode/people/:section');
+    expect(portalRoutesSource).not.toContain("workforceSettings");
   });
 
   it("shows leave rejection only to effective leave reviewers", () => {
-    expect(hrSource).toContain("dashboard.can_review_leave ?");
+    expect(hrSource).toContain("dashboard.can_review_leave && request.can_approve");
     expect(hrSource).not.toContain("dashboard.can_review_leave || dashboard.can_approve_leave");
-  });
-
-  it("makes contracts editable only for authorized Workforce managers", () => {
-    expect(hrSource).toContain("updateEmploymentContract");
-    expect(hrSource).toContain("listBaseStations");
-    expect(hrSource).toContain("dashboard.can_manage_contracts");
-    expect(hrSource).toContain("Save contract");
-    expect(hrSource).toContain("Read only");
-  });
-
-  it("keeps HR remediation inside HR-accessible Workforce surfaces", () => {
-    expect(hrSource).not.toContain("/admin/users/");
-    expect(hrSource).toContain('onOpen("people")');
-    expect(hrSource).toContain("Open employment record");
   });
 
   it("keeps the simplified primary navigation and active reporting workspace", () => {
     expect(shellSource).toContain('label: "Operations"');
-    expect(shellSource).toContain('label: "Workforce"');
+    expect(shellSource).not.toContain('label: "Workforce"');
     expect(shellSource).not.toContain('label: "Capacity"');
     expect(shellSource).toContain('label: "Reports"');
     expect(pagesSource).toContain("LazyRosterOperationsWorkspace");
   });
 
 
-  it("keeps active tenant users visible when Workforce records are incomplete", () => {
-    expect(hrSource).toContain("Every active tenant user appears here");
-    expect(hrSource).toContain("Create contract");
-    expect(hrSource).toContain("createEmploymentContract");
-    expect(hrSource).not.toContain("Apply default day pattern");
-    expect(studioSource).toContain("Apply automatically");
-    expect(studioSource).toContain("Cycle day 1");
-    expect(studioSource).toContain("Contracts");
-    const workforceTypes = readSource("../../types/workforce.ts");
-    expect(workforceTypes).toContain('"TEMPORARY"');
-    expect(workforceTypes).not.toContain('"CASUAL"');
-    expect(workforceTypes).not.toContain('"SECONDMENT"');
-    expect(workforceTypes).not.toContain('"ENDED"');
-  });
 });

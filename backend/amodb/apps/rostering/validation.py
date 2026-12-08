@@ -942,6 +942,20 @@ def _coverage_findings(db: Session, assignments: Sequence[models.RosterAssignmen
     return findings
 
 
+def _resumption_findings(db,assignments):
+    now=_utcnow()
+    candidates=[a for a in assignments if a.status in {models.RosterAssignmentStatus.DUTY,models.RosterAssignmentStatus.STANDBY,models.RosterAssignmentStatus.TRAINING,models.RosterAssignmentStatus.TRAVEL} and workforce_calculations.ensure_aware(a.ends_at)>now]
+    if not candidates:return []
+    leaves=db.query(workforce_models.LeaveRequest).filter(workforce_models.LeaveRequest.amo_id==candidates[0].amo_id,workforce_models.LeaveRequest.user_id.in_({a.user_id for a in candidates}),workforce_models.LeaveRequest.status==workforce_models.LeaveRequestStatus.HR_APPROVED,workforce_models.LeaveRequest.ends_at<=now,workforce_models.LeaveRequest.resumption_confirmed_at.is_(None)).all()
+    findings=[]
+    for assignment in candidates:
+        outstanding=[r for r in leaves if r.user_id==assignment.user_id and workforce_calculations.ensure_aware(r.ends_at)<workforce_calculations.ensure_aware(assignment.ends_at)]
+        if not outstanding:continue
+        due=workforce_calculations.ensure_aware(assignment.starts_at)<=now
+        findings.append(FindingSpec(source=models.RosterValidationSource.AVAILABILITY,severity=models.RosterValidationSeverity.BLOCKER if due else models.RosterValidationSeverity.WARNING,code="DUTY_RESUMPTION_UNCONFIRMED",message="Return from leave must be confirmed before this duty starts.",assignment_id=assignment.id,user_id=assignment.user_id,details={"leave_request_ids":[r.id for r in outstanding]},overridable=False,sort_order=65))
+    return findings
+
+
 def build_findings(db: Session, *, version: models.RosterVersion, rules: Sequence[models.RosterRule]) -> list[FindingSpec]:
     assignments = [row for row in version.assignments or [] if row.deleted_at is None]
     assignments.sort(key=lambda item: (item.user_id, item.starts_at, item.ends_at, item.id))
@@ -952,6 +966,7 @@ def build_findings(db: Session, *, version: models.RosterVersion, rules: Sequenc
     findings.extend(_duty_limit_findings(assignments, rules, timezone_name))
     findings.extend(_contract_findings(db, assignments, rules))
     findings.extend(_availability_findings(db, assignments, rules))
+    findings.extend(_resumption_findings(db, assignments))
     findings.extend(_training_event_findings(db, assignments))
     findings.extend(_training_validity_findings(db, assignments, rules))
     findings.extend(_licence_and_authorisation_findings(db, assignments, rules))

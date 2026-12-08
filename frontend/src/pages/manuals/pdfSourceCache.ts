@@ -427,6 +427,7 @@ async function storePdfSource(
   readerUrl: string,
   expectedBytes?: number | null,
   retention?: PdfOfflineRetentionOptions,
+  suppliedBytes?: ArrayBuffer,
 ): Promise<boolean> {
   if (!offlineStorageAvailable() || !sourceSha256.trim() || /^(?:blob:|data:)/i.test(readerUrl)) {
     throw new Error("This document source cannot be retained for offline use.");
@@ -454,7 +455,7 @@ async function storePdfSource(
 
   const headers = new Headers(authHeaders());
   headers.delete("Range");
-  const response = await fetch(authenticatedReaderUrl(readerUrl, identity, expectedFingerprint), {
+  const response = suppliedBytes ? new Response(suppliedBytes) : await fetch(authenticatedReaderUrl(readerUrl, identity, expectedFingerprint), {
     headers,
     credentials: "same-origin",
     cache: "no-store",
@@ -591,11 +592,12 @@ export function savePdfSourceOffline(
   readerUrl: string,
   expectedBytes?: number | null,
   retention?: PdfOfflineRetentionOptions,
+  suppliedBytes?: ArrayBuffer,
 ): Promise<boolean> {
   const key = cacheKey(identity, sourceSha256, readerUrl);
   const existing = inFlight.get(key);
   if (existing) return existing;
-  const task = storePdfSource(identity, sourceSha256, readerUrl, expectedBytes, retention)
+  const task = storePdfSource(identity, sourceSha256, readerUrl, expectedBytes, retention, suppliedBytes)
     .finally(() => {
       if (inFlight.get(key) === task) inFlight.delete(key);
     });

@@ -17,7 +17,7 @@ import {
   type RosterDutySemantic,
 } from "../../../services/rosteringCodeRegistry";
 import { errorMessage } from "../rosterUi";
-import { useWorkforcePermissions } from "../hooks/useWorkforcePermissions";
+import { useWorkforcePermissions } from "../../../hooks/useWorkforcePermissions";
 import { RosterLoading, StatusPill } from "./RosterShell";
 
 const REGISTRY_KEY = ["rostering", "settings", "code-registry"] as const;

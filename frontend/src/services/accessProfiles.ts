@@ -11,6 +11,7 @@ export type AccessModule = {
 };
 
 export type TenantAccessProfile = {
+  capability_codes?: string[];
   id: string;
   amo_id: string;
   code: string;
@@ -34,6 +35,7 @@ export type TenantAccessProfileOption = Pick<
 >;
 
 export type TenantAccessFramework = {
+  missing_standard_role_count?: number;
   source: string;
   modules: AccessModule[];
   profiles: TenantAccessProfile[];

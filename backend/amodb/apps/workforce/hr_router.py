@@ -315,7 +315,7 @@ def hr_overtime_requests(
         db, user=current_user, permission=permissions.PermissionCode.WORKFORCE_VIEW_SENSITIVE
     )
     return hr_service.list_overtime_requests(
-        db, amo_id=_amo(current_user), pending_only=pending_only, limit=limit
+        db, amo_id=_amo(current_user), pending_only=pending_only, limit=limit, actor=current_user
     )
 
 
@@ -335,7 +335,8 @@ def hr_create_overtime_request(
         if target_user_id == current_user.id
         else permissions.PermissionCode.OVERTIME_APPROVE
     )
-    permissions.require_permission(db, user=current_user, permission=permission)
+    target = services._require_user(db, amo_id=_amo(current_user), user_id=target_user_id, active_only=True)
+    permissions.require_permission(db, user=current_user, permission=permission, department_id=target.department_id)
     try:
         row = hr_service.create_overtime_request(
             db, amo_id=_amo(current_user), actor_user_id=current_user.id, payload=payload

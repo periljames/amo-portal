@@ -52,6 +52,7 @@ function user(overrides: Partial<PortalUser> = {}): PortalUser {
     last_login_ip: null,
     created_at: "2026-08-01T00:00:00Z",
     updated_at: "2026-08-01T00:00:00Z",
+    capability_codes: ["qms.dashboard.view", "qms.audit.view", "qms.audit.manage", "qms.car.manage", "qms.people.view", "qms.settings.manage", "qms.external.view", "qms.external.manage"],
     ...overrides,
   };
 }
@@ -62,8 +63,22 @@ function depth(item: PortalNavItem): number {
 }
 
 describe("portal route manifest", () => {
+  it.each([
+    ["planning/dashboard", "department-planning-app"],
+    ["production/records/logbooks", "technical-records-app"],
+    ["training/competence/people", "training-competence-app"],
+    ["publications/publication-1/rev/revision-1/read", "department-document-control-app"],
+    ["rostering/calendar", "duty-rostering-app"],
+    ["ehm/dashboard", "department-reliability-app"],
+  ])("scopes %s to its own app", (suffix, groupId) => {
+    const groups = buildPortalNavigation({ amoCode: "tenant-a", user: user({ is_amo_admin: true }), pathname: `/maintenance/tenant-a/${suffix}` });
+    expect(groups.map(group => group.id)).toEqual([groupId]);
+    expect(flattenPortalNavigation(groups).some(item => item.id === "department-quality" || item.adminOnly)).toBe(false);
+  });
   it.each([false, true])("keeps an AMO administrator inside QMS while using QMS (active=%s)", adminModeActive => {
-    const groups = buildPortalNavigation({ amoCode: "safarilink", user: user({ is_amo_admin: true }), contextDepartment: "quality", activeDepartment: "quality", adminModeActive });
+    const actor = user({ is_amo_admin: true });
+    actor.capability_codes = [...(actor.capability_codes || []), "qms.settings.view"];
+    const groups = buildPortalNavigation({ amoCode: "safarilink", user: actor, contextDepartment: "quality", activeDepartment: "quality", adminModeActive });
     const items = flattenPortalNavigation(groups);
     expect(groups.map(group => group.id)).toEqual(["qms-app"]);
     expect(items.some(item => item.id === "qms-settings")).toBe(true);
@@ -71,7 +86,7 @@ describe("portal route manifest", () => {
   });
   it("exposes provider access beside the Quality register only to authorized reviewers", () => {
     const navigation = (role: PortalUser["role"]) => flattenPortalNavigation(buildPortalNavigation({
-      amoCode: "safarilink", user: user({ role }), contextDepartment: "quality", adminModeActive: false,
+      amoCode: "safarilink", user: user({ role, capability_codes: role === "ACCOUNTABLE_EXECUTIVE" ? ["qms.audit.view"] : ["qms.external.view", "qms.external.manage"] }), contextDepartment: "quality", adminModeActive: false,
     }));
     for (const role of ["QUALITY_MANAGER", "QUALITY_OFFICER"] as const) {
       expect(navigation(role)).toContainEqual(expect.objectContaining({
@@ -98,7 +113,7 @@ describe("portal route manifest", () => {
   });
 
   it("keeps Accountable Executive Quality access read-only except Authority attestation", () => {
-    const accountable = user({ role: "ACCOUNTABLE_EXECUTIVE", position_title: "Accountable Executive" });
+    const accountable = user({ role: "ACCOUNTABLE_EXECUTIVE", position_title: "Accountable Executive", capability_codes: ["qms.audit.view", "qms.reports.attest_authority"] });
     const items = flattenPortalNavigation(buildPortalNavigation({
       amoCode: "tenant-a",
       user: accountable,

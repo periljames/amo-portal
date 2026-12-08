@@ -25,7 +25,12 @@ def is_tenant_admin(user: object, amo_id: object | None = None) -> bool:
 
 
 def is_standing_admin(user: object, amo_id: object | None = None) -> bool:
-    return is_tenant_admin(user, amo_id) and not getattr(user, "_admin_profile_elevated", False)
+    # Timed activation does not erase a persisted standing appointment.
+    # Delegates only carry the request-scoped elevation flag, so remain separate.
+    return tenant_member(user, amo_id) and bool(
+        getattr(user, "is_amo_admin", False)
+        or canonical_role_key(getattr(user, "role", None)) == "AMO_ADMIN"
+    )
 
 
 def can_revoke_administrator(user: object, amo_id: object) -> bool:

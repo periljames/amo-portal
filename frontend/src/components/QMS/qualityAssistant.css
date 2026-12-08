@@ -1,0 +1,20 @@
+.quality-assistant { border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--surface-elevated); color: var(--text-primary); margin: 12px 0; }
+.quality-assistant > summary { cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 12px 14px; font-weight: 600; }
+.quality-assistant > summary > span { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--text-secondary); }
+.quality-assistant__body { padding: 0 14px 14px; }
+.quality-assistant__body > p, .quality-assistant small { color: var(--text-secondary); font-size: 13px; }
+.quality-assistant form { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
+.quality-assistant label { display: grid; gap: 5px; font-size: 12px; flex: 1 1 180px; }
+.quality-assistant input, .quality-assistant select { min-width: 0; width: 100%; background: var(--surface); color: var(--text-primary); border: 1px solid var(--border-subtle); border-radius: 5px; min-height: 36px; padding: 6px 8px; }
+.quality-assistant button { border: 1px solid var(--border-subtle); background: var(--surface-soft); color: var(--text-primary); border-radius: 5px; padding: 8px 12px; min-height: 36px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.quality-assistant button:disabled { opacity: .65; cursor: wait; }
+.quality-assistant article { border-top: 1px solid var(--border-subtle); padding: 12px 0; }
+.quality-assistant h3 { font-size: 15px; margin: 0 0 8px; }
+.quality-assistant__text { white-space: pre-wrap; line-height: 1.6; font-size: 14px; overflow-wrap: anywhere; }
+.quality-assistant__citations { display: flex; flex-wrap: wrap; gap: 5px; }
+.quality-assistant__citations span { background: var(--surface-soft); padding: 4px 7px; border-radius: 4px; font-size: 12px; overflow-wrap: anywhere; }
+.quality-assistant__limits { padding: 10px; background: var(--surface-soft); border-radius: 5px; font-size: 13px; }
+.quality-assistant__limits li { margin: 5px 0; }
+.quality-assistant .quality-assistant__error { color: var(--text-primary); border-left: 3px solid var(--accent-primary); padding: 8px; }
+.quality-assistant small { display: block; margin-top: 12px; }
+@media (max-width: 600px) { .quality-assistant > summary > span { display: none; } }

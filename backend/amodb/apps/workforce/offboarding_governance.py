@@ -29,7 +29,7 @@ def schedule_offboarding(db, *, amo_id: str, user, payload, actor_user_id: str):
         governance_models.WorkforceOffboardingPlan.amo_id == amo_id,
         governance_models.WorkforceOffboardingPlan.user_id == user.id,
         governance_models.WorkforceOffboardingPlan.effective_on == payload["effective_on"],
-    ).with_for_update().first()
+    ).with_for_update(of=governance_models.WorkforceOffboardingPlan).first()
     created = plan is None
     if plan is None:
         plan = governance_models.WorkforceOffboardingPlan(
@@ -66,14 +66,23 @@ def apply_due_offboarding(db, *, limit: int = 100) -> int:
         governance_models.WorkforceOffboardingPlan.status == "SCHEDULED",
         governance_models.WorkforceOffboardingPlan.effective_on <= candidate_cutoff,
     ).order_by(
+        governance_models.WorkforceOffboardingPlan.amo_id.asc(),
         governance_models.WorkforceOffboardingPlan.effective_on.asc(),
         governance_models.WorkforceOffboardingPlan.id.asc(),
-    ).limit(max(1, min(limit * 4, 4000))).with_for_update(skip_locked=True).all()
+    ).limit(max(1, min(limit * 4, 4000))).all()
     completed = 0
     for plan in plans:
         if completed >= limit:
             break
         if plan.effective_on > tenant_today(db, amo_id=str(plan.amo_id)):
+            continue
+        from .supervisor_governance import lock_organisation
+        lock_organisation(db, amo_id=str(plan.amo_id))
+        plan = db.query(governance_models.WorkforceOffboardingPlan).filter(
+            governance_models.WorkforceOffboardingPlan.id == plan.id,
+            governance_models.WorkforceOffboardingPlan.status == "SCHEDULED",
+        ).populate_existing().with_for_update(of=governance_models.WorkforceOffboardingPlan, skip_locked=True).first()
+        if plan is None:
             continue
         try:
             applied = governance_mutations._execute_offboarding(db, plan=plan)
@@ -89,6 +98,11 @@ def apply_due_offboarding(db, *, limit: int = 100) -> int:
             )
             continue
         if applied:
+            db.flush()
+            from ..quality.tenant_security import set_postgres_tenant_context
+            from ..workflow.engine import reconcile_pending_approvals
+            set_postgres_tenant_context(db, amo_id=str(plan.amo_id), user_id=plan.requested_by_user_id)
+            reconcile_pending_approvals(db, amo_id=str(plan.amo_id))
             completed += 1
             audit_services.log_event(
                 db,

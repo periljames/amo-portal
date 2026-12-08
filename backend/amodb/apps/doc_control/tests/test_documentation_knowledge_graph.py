@@ -80,6 +80,12 @@ def test_reference_candidate_detection_finds_form_codes_without_linking_prose() 
     assert "ENG-FRM-004" not in candidates
 
 
+def test_reference_candidates_do_not_join_contents_leaders_or_adjacent_lines() -> None:
+    text = "PROCEDURES ................................ 55 2\nCONTROL\n49\nQAM 51 and MPM/001"
+    candidates = [match.group(1) for match in CODE_CANDIDATE.finditer(text)]
+    assert candidates == ["QAM 51", "MPM/001"]
+
+
 def test_non_pdf_completed_record_is_rejected_before_storage() -> None:
     with pytest.raises(HTTPException) as caught:
         create_documentation_record(

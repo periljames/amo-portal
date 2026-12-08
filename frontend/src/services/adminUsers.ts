@@ -47,6 +47,7 @@ export interface AdminUserCreatePayload {
   full_name?: string;
   role: AccountRole;
   access_profile_id?: string;
+  initial_appointment?: { org_unit_id: string; position_id: string; effective_from: string; base_station_id?: string };
   is_amo_admin?: boolean;
   position_title?: string;
   phone?: string;
@@ -1078,9 +1079,7 @@ export interface BulkUserActionPayload {
     | "clear_department"
     | "assign_access_profile"
     | "add_group"
-    | "remove_group"
-    | "schedule_leave"
-    | "return_from_leave";
+    | "remove_group";
   department_id?: string | null;
   role?: AccountRole | null;
   access_profile_id?: string | null;
@@ -1097,33 +1096,7 @@ export interface BulkUserActionResult {
   detail: string;
 }
 
-export interface UserEmploymentActionPayload {
-  action:
-    | "new_hire"
-    | "promote"
-    | "demote"
-    | "transfer"
-    | "resign"
-    | "reinstate"
-    | "reemploy"
-    | "schedule_leave"
-    | "return_from_leave";
-  role?: AccountRole | null;
-  department_id?: string | null;
-  position_title?: string | null;
-  note?: string | null;
-  effective_from?: string | null;
-  effective_to?: string | null;
-  employment_status?: string | null;
-}
 
-export interface UserEmploymentActionResult {
-  user_id: string;
-  action: string;
-  effective_at: string;
-  status: string;
-  note: string | null;
-}
 
 export interface AdminUserWorkspace {
   user: AdminUserRead;
@@ -1335,18 +1308,6 @@ export async function bulkAdminUserAction(payload: BulkUserActionPayload): Promi
   return result;
 }
 
-export async function applyAdminUserEmploymentAction(
-  userId: string,
-  payload: UserEmploymentActionPayload,
-): Promise<UserEmploymentActionResult> {
-  const result = await apiPost<UserEmploymentActionResult>(
-    `/accounts/admin/users/${encodeURIComponent(userId)}/employment-actions`,
-    JSON.stringify(payload),
-    { headers: authHeaders() },
-  );
-  invalidateAdminUserCache(userId);
-  return result;
-}
 
 export async function downloadAdminUserExport(userId: string): Promise<{ filename: string; blob: Blob }> {
   return downloadBlob(`/accounts/admin/users/${encodeURIComponent(userId)}/export`, `user_${userId}.json`);

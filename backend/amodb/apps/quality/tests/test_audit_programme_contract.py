@@ -544,3 +544,42 @@ def test_create_programme_wires_auditor_rotation_after_carry_forward() -> None:
     assert "rotate_auditors" in create_source
     assert "_rotate_carried_auditors" in create_source
     assert "copied" in create_source
+
+
+@pytest.mark.parametrize("assigned", [True, False])
+def test_executive_transition_uses_record_authority_without_general_audit_grant(monkeypatch, assigned):
+    from datetime import datetime, timezone
+    from unittest.mock import MagicMock
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from amodb.apps.quality import audit_programme_router as programme
+    from amodb.apps.workforce import supervisor_governance
+
+    app = FastAPI()
+    app.include_router(programme.router)
+    db = MagicMock()
+    ctx = SimpleNamespace(amo_id="tenant-a", user_id="executive-a", admin_view=False)
+    app.dependency_overrides[programme.write_tenant_context] = lambda: ctx
+    app.dependency_overrides[programme.get_write_db] = lambda: db
+    row = SimpleNamespace(status="UNDER_REVIEW", quality_reviewed_at=datetime.now(timezone.utc))
+    monkeypatch.setattr(programme, "set_postgres_tenant_context", lambda *a, **kw: None)
+    monkeypatch.setattr(supervisor_governance, "lock_organisation", lambda *a, **kw: None)
+    monkeypatch.setattr(programme, "_load_programme", lambda *a, **kw: row)
+    monkeypatch.setattr(programme, "_optimizer_payload", lambda *a: {"summary": {"mandatory_coverage_gaps": 0}})
+    monkeypatch.setattr(programme, "_programme_readiness", lambda *a, **kw: {"ready_for_approval": True})
+    monkeypatch.setattr(programme, "_programme_dict", lambda *a, **kw: {"status": row.status})
+    general_permission = MagicMock(side_effect=AssertionError("Unrelated audit grant required"))
+    monkeypatch.setattr(programme, "assert_quality_permission", general_permission)
+    decision = MagicMock(return_value=False)
+    if not assigned:
+        decision.side_effect = HTTPException(403, "APPROVAL_AUTHORITY_MISSING")
+    monkeypatch.setattr(programme.audit_programme_approval, "decide", decision)
+    response = TestClient(app).post("/audit-programmes/programme-a/transitions", json={
+        "target_status": "APPROVED", "reason": "Independent executive decision", "expected_revision": "revision-a",
+    })
+    assert response.status_code == (200 if assigned else 403), response.text
+    decision.assert_called_once()
+    assert decision.call_args.kwargs["capability"] == "qms.audit.programme.approve"
+    general_permission.assert_not_called()
+    if not assigned:
+        db.commit.assert_not_called()

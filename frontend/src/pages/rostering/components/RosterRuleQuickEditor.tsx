@@ -11,7 +11,7 @@ import {
 } from "../../../services/rostering";
 import type { RosterRuleRead, RosterRuleType } from "../../../types/rostering";
 import { errorMessage } from "../rosterUi";
-import { useWorkforcePermissions } from "../hooks/useWorkforcePermissions";
+import { useWorkforcePermissions } from "../../../hooks/useWorkforcePermissions";
 
 type NumericParameter = {
   key: string;

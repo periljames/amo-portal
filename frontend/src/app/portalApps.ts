@@ -3,6 +3,8 @@ import { isTenantAdmin } from "../utils/tenantAccess";
 
 export type PortalApp = { id: string; name: string; path: string; scopePath?: string; icon: PortalNavIcon; description: string };
 const descriptions: Record<string,string> = {
+  "my-work":"Assignments, leave requests and daily work.",
+  people:"People, contracts, organisation, leave and time.",
   quality:"Assurance, findings and controlled approvals.", planning:"Plan maintenance. Keep the fleet ready.",
   production:"Coordinate work, people and aircraft release.", maintenance:"Carry out and record maintenance work.",
   "document-control":"Current publications and controlled records.", reliability:"Fleet performance and continuing airworthiness.",
@@ -14,15 +16,15 @@ const descriptions: Record<string,string> = {
 
 /** Use the same permission-filtered destinations as navigation, even inside QMS. */
 export function getPortalApps(context: PortalNavigationContext): PortalApp[] {
-  const groups=buildPortalNavigation({...context,activeDepartment:undefined});
+  const groups=buildPortalNavigation({...context,activeDepartment:undefined,pathname:undefined});
   const apps: PortalApp[]=[];
   for(const group of groups.filter(g=>["departments","shared-workspaces"].includes(g.id))) {
     for(const item of group.items) {
       const id=item.id.replace(/^department-/,"");
       const grants=context.user?.module_access;
       const moduleKeys:Record<string,string[]>={"document-control":["documents"],production:["production","technical_records"],"technical-records":["technical_records"],"duty-rostering":["rostering"],"training-competence":["training"]};
-      if(grants!==undefined&&!isTenantAdmin(context.user)&&!(moduleKeys[id]||[id]).some(key=>Boolean(grants[key])))continue;
-      if(item.children?.length===0) continue;
+      if(id!=="people"&&id!=="my-work"&&grants!==undefined&&!context.adminModeActive&&!(id==="quality"&&isTenantAdmin(context.user))&&!(moduleKeys[id]||[id]).some(key=>Boolean(grants[key])))continue;
+      if(item.children?.length===0 && id!=="quality") continue;
       apps.push({id,name:id==="quality"?"QMS":item.label,path:item.path,scopePath:id==="training-competence"?item.path.replace(/\/competence\/control-room$/,""):item.path,icon:item.icon||"home",description:descriptions[id]||"Your operational workspace."});
     }
   }
@@ -43,5 +45,9 @@ export function getPortalApps(context: PortalNavigationContext): PortalApp[] {
 }
 
 export function currentPortalApp(apps: PortalApp[], pathname: string): PortalApp | undefined {
+  const documentApp=apps.find(app=>app.id==="document-control");
+  if(documentApp && ["publications","manuals"].some(segment=>pathname.startsWith(`${documentApp.path.replace(/\/document-control$/,"")}/${segment}/`))) return documentApp;
+  const reliabilityApp=apps.find(app=>app.id==="reliability");
+  if(reliabilityApp && pathname.startsWith(`${reliabilityApp.path.replace(/\/reliability$/,"")}/ehm/`)) return reliabilityApp;
   return [...apps].sort((a,b)=>(b.scopePath||b.path).length-(a.scopePath||a.path).length).find(app=>{const scope=app.scopePath||app.path;return pathname===scope||pathname.startsWith(`${scope}/`);});
 }

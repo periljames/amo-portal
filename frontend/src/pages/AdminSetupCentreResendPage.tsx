@@ -721,7 +721,7 @@ const AdminSetupCentreResendPage: React.FC = () => {
             <p>Contracts and work patterns remain effective-dated and are managed from the Workforce settings workspace.</p>
             <Button
               type="button"
-              onClick={() => navigate(`/maintenance/${encodeURIComponent(amoCode)}/rostering/settings?section=workforce`)}
+              onClick={() => navigate(`/maintenance/${encodeURIComponent(amoCode)}/people`)}
             >
               Open Workforce settings <ArrowRight size={15} />
             </Button>
@@ -809,7 +809,7 @@ const AdminSetupCentreResendPage: React.FC = () => {
           <Link to={`/maintenance/${encodeURIComponent(amoCode)}/admin/users`}>
             <Users size={18} /><span><strong>Users & access</strong><small>People, departments, roles and permissions</small></span><ArrowRight size={15} />
           </Link>
-          <Link to={`/maintenance/${encodeURIComponent(amoCode)}/rostering/settings?section=workforce`}>
+          <Link to={`/maintenance/${encodeURIComponent(amoCode)}/people`}>
             <BriefcaseBusiness size={18} /><span><strong>Workforce</strong><small>Contracts, bases and work patterns</small></span><ArrowRight size={15} />
           </Link>
           <Link to={`/maintenance/${encodeURIComponent(amoCode)}/document-control/administration`}>

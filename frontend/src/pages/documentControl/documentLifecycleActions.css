@@ -10,6 +10,12 @@
 }
 
 .dclife-dialog {
+  --dc-surface: var(--surface-elevated, #fff);
+  --dc-text: var(--text-primary, #1e293b);
+  --dc-muted: var(--text-secondary, #64748b);
+  --dc-border: var(--border-subtle, #d8dee8);
+  --dc-subtle: var(--surface-soft, #f8fafc);
+  color: var(--dc-text);
   width: min(760px, 100%);
   max-height: min(88vh, 900px);
   overflow: auto;
@@ -33,6 +39,7 @@
 }
 
 .dclife-dialog > header h2 {
+  color: var(--dc-text);
   margin: 0;
   font-size: 1.1rem;
 }

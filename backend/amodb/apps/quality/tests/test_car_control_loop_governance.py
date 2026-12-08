@@ -231,7 +231,7 @@ def test_plain_legacy_car_keeps_backwards_compatible_transition() -> None:
     profile_query.filter.return_value.first.return_value = None
     document_query.filter.return_value.first.return_value = None
 
-    with patch("amodb.apps.quality.transitions.write_ledger_event") as audit:
+    with patch("amodb.apps.quality.car_decision_authority.require_car_authority"), patch("amodb.apps.quality.transitions.write_ledger_event") as audit:
         transition_car(
             db, amo_id="amo-1", actor_user_id="reviewer-a",
             car=car, target_status="CLOSED", evidence_ref="LEGACY:EVIDENCE",
@@ -264,6 +264,7 @@ def test_invitation_expiry_persists_same_utc_instant(submitted: str) -> None:
         reason="Confirmed the controlled access expiry.",
     )
     with (
+        patch.object(access, "_utcnow", return_value=datetime(2026, 11, 27, tzinfo=timezone.utc)),
         patch.object(access, "assert_quality_permission"),
         patch.object(access, "_car_for_employee", return_value=car),
         patch.object(access, "_control_for_car", return_value=control),

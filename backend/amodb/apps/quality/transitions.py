@@ -98,6 +98,9 @@ def transition_car(
             )
         if car.finding_id:
             ensure_finding_training_gate_satisfied(db, amo_id=amo_id, finding_id=str(car.finding_id))
+        from .car_decision_authority import require_car_authority
+        require_car_authority(db, amo_id=amo_id, actor_user_id=actor_user_id,
+                              car=car, capability="qms.car.close")
 
     car.status = CARStatus(target)
     if evidence_ref:

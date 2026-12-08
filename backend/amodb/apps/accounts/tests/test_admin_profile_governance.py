@@ -318,6 +318,8 @@ def test_standing_admin_keeps_appointment_but_view_starts_inactive(monkeypatch) 
     assert result == {
         "eligible": True,
         "active": False,
+        "tenant_id": "amo-a",
+        "capability_codes": [],
         "session_id": None,
         "expires_at": None,
         "grant_type": "PERMANENT",

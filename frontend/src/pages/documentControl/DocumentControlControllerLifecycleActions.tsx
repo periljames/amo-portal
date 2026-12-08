@@ -126,10 +126,10 @@ function ControllerWorkflowActions({ detail, tenant, onChanged }: Omit<Props, "a
 
   return (
     <div className="dc-form">
-      <ApprovalBoundary />
+      {actions.length > 0 && <ApprovalBoundary />}
       <div className="dc-callout">
         <FileClock size={17} />
-        <div><strong>{workflow.state.replaceAll("_", " ")}</strong><div>Version {workflow.version}. Decision-only actions are withheld from this controller account.</div></div>
+        <div><strong>{workflow.state.replaceAll("_", " ")}</strong><div>{actions.length ? `Version ${workflow.version}` : "Awaiting the assigned reviewer."}</div></div>
       </div>
       {canRequestCorrections ? <label className="wide"><span>Correction reason</span><textarea value={comments} onChange={(event) => setComments(event.target.value)} placeholder="State what must be corrected before resubmission." /></label> : null}
       <ErrorMessage message={mutation.error} />
@@ -147,9 +147,7 @@ function ControllerWorkflowActions({ detail, tenant, onChanged }: Omit<Props, "a
             </button>
           ))}
         </div>
-      ) : (
-        <DocumentControlEmpty title="Awaiting accountable decision" message="An authorized approver must complete the next controlled decision." />
-      )}
+      ) : null}
     </div>
   );
 }

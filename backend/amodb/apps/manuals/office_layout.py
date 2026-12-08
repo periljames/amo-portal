@@ -21,6 +21,12 @@ import tempfile
 LOGGER = logging.getLogger(__name__)
 
 SUPPORTED_OFFICE_EXTENSIONS = {".docx", ".doc", ".odt", ".rtf"}
+OFFICE_LAYOUT_FIDELITY_VERSION = "lossless-v2"
+PDF_EXPORT_FILTER = "pdf:writer_pdf_Export:" + json.dumps({
+    "UseLosslessCompression": {"type": "boolean", "value": "true"},
+    "ReduceImageResolution": {"type": "boolean", "value": "false"},
+    "ExportBookmarks": {"type": "boolean", "value": "true"},
+}, separators=(",", ":"))
 OFFICE_MIME_BY_EXTENSION = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".doc": "application/msword",
@@ -87,7 +93,7 @@ def office_layout_pdf_path(revision) -> Path | None:
         return None
     checksum = _source_checksum(revision, source) if source.exists() and source.is_file() else str(getattr(revision, "source_sha256", "") or "")
     token = (checksum or str(getattr(revision, "id", "") or "layout")).lower()[:16]
-    return source.with_name(f"{source.stem}.layout-{token}.pdf")
+    return source.with_name(f"{source.stem}.layout-{token}-{OFFICE_LAYOUT_FIDELITY_VERSION}.pdf")
 
 
 def _pdf_page_count(path: Path) -> int:
@@ -310,7 +316,7 @@ def prepare_office_layout_pdf(revision, *, timeout_seconds: int = 120) -> Office
             "--norestore",
             f"-env:UserInstallation={profile.as_uri()}",
             "--convert-to",
-            "pdf:writer_pdf_Export",
+            PDF_EXPORT_FILTER,
             "--outdir",
             str(temp_dir),
             str(input_path),
@@ -367,6 +373,12 @@ def precompute_office_layout_assets(revision_id: str) -> None:
         if not raw or Path(raw).suffix.lower() not in SUPPORTED_OFFICE_EXTENSIONS:
             return
         derivative = prepare_office_layout_pdf(revision)
+        # Conversion may exceed the DB idle-transaction timeout. Metadata is a
+        # separate write and must not reuse the pre-conversion connection.
+        db.rollback()
+        revision = db.get(models.ManualRevision, revision_id)
+        if revision is None:
+            return
         revision.source_page_count = derivative.page_count
         db.add(revision)
         db.commit()
