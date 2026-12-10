@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from amodb.database import Base
-from amodb.apps.accounts import models as account_models
+from amodb.apps.accounts import access_control, models as account_models
 from amodb.apps.notifications import models as notification_models
 from amodb.apps.quality import models as quality_models
 from amodb.apps.quality.audit_notice_models import (
@@ -77,6 +77,7 @@ def test_authorized_quality_officer_submits_signed_pdf_as_email_attachment(db_se
     )
     db_session.add(officer)
     db_session.flush()
+    access_control.ensure_tenant_access_profiles(db_session, amo_id=amo.id)
     audit = quality_models.QMSAudit(
         amo_id=amo.id,
         domain=quality_models.QMSDomain.AMO,
@@ -420,6 +421,7 @@ def test_stale_uploaded_draft_is_cancelled_and_revised_when_scope_label_changes(
     )
     db_session.add(officer)
     db_session.flush()
+    access_control.ensure_tenant_access_profiles(db_session, amo_id=amo.id)
     scope = quality_models.QMSAuditScope(
         amo_id=amo.id,
         code="BASE",

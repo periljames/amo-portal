@@ -16,6 +16,7 @@
 #   SEED_DEMO=1        Also load demonstration tenants/invoices/tickets.
 # =========================================================================
 set -euo pipefail
+umask 077
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -72,11 +73,29 @@ if [ ! -f "$ENV_FILE" ]; then
   sed -i "s#CHANGE_ME_DB#${db_password}#g" "$ENV_FILE"
   sed -i "s#CHANGE_ME_SUPERUSER#${superuser_password}#g" "$ENV_FILE"
 
+  # Allow the initial public origin to be provided without putting it into the
+  # repository or leaving production pointed at localhost by accident.
+  if [ -n "${PORTAL_DOMAIN:-}" ]; then
+    portal_domain="${PORTAL_DOMAIN%/}"
+    if [[ ! "$portal_domain" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]]; then
+      die "PORTAL_DOMAIN must be an origin such as https://portal.example.com"
+    fi
+    sed -i "s#^PORTAL_DOMAIN=.*#PORTAL_DOMAIN=${portal_domain}#" "$ENV_FILE"
+    sed -i "s#^CORS_ALLOWED_ORIGINS=.*#CORS_ALLOWED_ORIGINS=${portal_domain}#" "$ENV_FILE"
+    if [[ "$portal_domain" == https://* ]]; then
+      sed -i "s#^PORTAL_REFRESH_COOKIE_SECURE=.*#PORTAL_REFRESH_COOKIE_SECURE=true#" "$ENV_FILE"
+    fi
+  fi
+
   log "Generated secrets and wrote $ENV_FILE"
-  warn "First superuser password: ${superuser_password}  (also stored in .env as AMO_SUPERUSER_PASSWORD)"
+  log "Initial superuser password is stored in the owner-only .env file."
 else
   log ".env already exists; leaving it untouched"
 fi
+
+# .env contains database and application credentials. Keep it owner-readable,
+# even when the file existed before this installer was run.
+chmod 600 "$ENV_FILE"
 
 # Refuse to continue while template placeholders remain.
 if grep -Eq '^[A-Za-z_][A-Za-z0-9_]*=.*(CHANGE_ME_|PLACEHOLDER__SET_IN_SECRET_STORE|UNKNOWN__FILL_ME)' "$ENV_FILE"; then

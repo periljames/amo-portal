@@ -1,14 +1,14 @@
 from datetime import datetime, timedelta, timezone, date
 from amodb.apps.accounts import models as accounts
 from amodb.apps.quality import models, register_pagination
+from amodb.apps.quality.tests.test_register_pagination import _user
 
 
 def population(db):
     amo=accounts.AMO(amo_code="BIN",name="Recycle",login_slug="bin")
     other=accounts.AMO(amo_code="OTHERBIN",name="Other",login_slug="otherbin")
     db.add_all([amo,other]);db.flush()
-    user=accounts.User(amo_id=amo.id,email="bin@example.com",staff_code="BIN1",first_name="Bin",last_name="Test",full_name="Bin Test",hashed_password="unused",role=accounts.AccountRole.AMO_ADMIN,is_amo_admin=True,is_active=True)
-    db.add(user)
+    user=_user(db, amo_id=amo.id)
     now=datetime.now(timezone.utc)
     for i in range(6):
         db.add(models.QMSAudit(amo_id=amo.id,domain=models.QMSDomain.AMO,kind=models.QMSAuditKind.INTERNAL,audit_ref=f"BIN/{i}",ref_sequence=i+1,title=f"Deleted {i}",deleted_at=now-timedelta(days=i+1)))

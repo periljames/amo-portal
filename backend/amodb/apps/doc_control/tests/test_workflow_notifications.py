@@ -1,11 +1,12 @@
 from types import SimpleNamespace
 
-from amodb.apps.accounts import models as accounts
+from amodb.apps.accounts import access_control, models as accounts
 from amodb.apps.doc_control import workflow_notifications as service
 from amodb.apps.realtime.models import PortalNotification, RealtimeOutbox
 
 
 def test_upload_notifications_are_scoped_deduplicated_and_transactional(db_session, monkeypatch):
+    access_control.ensure_capability_catalogue(db_session)
     amo = accounts.AMO(amo_code="DMS", name="DMS", login_slug="dms")
     other = accounts.AMO(amo_code="OTHER", name="Other", login_slug="other")
     db_session.add_all([amo, other])
@@ -27,6 +28,9 @@ def test_upload_notifications_are_scoped_deduplicated_and_transactional(db_sessi
         users.append(user)
     db_session.commit()
     creator, admin, reader, restricted, outsider = users
+    # The notification test grants an active Admin View to the tenant admin
+    # because a standing administrator role alone has no DMS workflow actions.
+    admin._admin_profile_elevated = True
     monkeypatch.setattr(service, "get_profile", lambda *args: None)
     monkeypatch.setattr(service, "can_read_manual", lambda user, profile: user.id != restricted.id)
     tenant = SimpleNamespace(amo_id=amo.id, slug="dms")

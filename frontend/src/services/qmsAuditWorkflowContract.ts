@@ -5,7 +5,7 @@ const readiness = z.object({ ready: z.boolean(), blockers: z.array(z.object({ ty
 const report = z.object({ id: z.string(), audit_id: z.string(), revision_no: z.number().int().positive(), status: z.enum(["DRAFT", "INTERNAL_REVIEW", "APPROVED", "ISSUED", "SUPERSEDED", "CANCELLED"]), sha256: z.string(), filename: z.string() }).passthrough();
 const row = z.object({ id: z.string().min(1) }).passthrough();
 const strings = z.array(z.string());
-const refs = z.array(z.union([z.string(), z.record(z.unknown())]));
+const refs = z.array(z.union([z.string(), z.record(z.string(), z.unknown())]));
 const response = z.enum(["COMPLIANT", "NONCOMPLIANT", "OBSERVATION", "NOT_APPLICABLE", "NOT_VERIFIED"]);
 const assessment = z.object({
   applicability: z.enum(["APPLICABLE", "NOT_APPLICABLE", "UNVERIFIED"]),
@@ -28,7 +28,7 @@ const contracts = {
   evidence: z.object({ items: z.array(row.extend({ audit_id: z.string(), filename: z.string(), source_type: z.string(), size_bytes: z.number(), sha256: z.string() })) }),
   checklist: z.object({ items: z.array(z.object({ checklist_item_id: z.string(), audit_id: z.string(), prompt: z.string(), canonical_response_status: response, entity_version: z.number().int().nonnegative(), evidence_references: refs, assessment, events: z.array(z.unknown()) }).passthrough()), canonical_response_values: z.array(response) }),
   bindings: z.object({ items: z.array(row.extend({ audit_id: z.string(), template_code: z.string(), revision_no: z.number(), content_sha256: z.string(), item_snapshot: z.array(checklistSource), instantiated_item_ids: strings }).refine((binding) => binding.item_snapshot.length === binding.instantiated_item_ids.length)) }),
-  candidates: z.object({ items: z.array(z.object({ evidence_id: z.string(), revision_id: z.string(), revision_status: z.string(), retrieval_channels: strings, applicability: z.object({ status: z.string(), reason: z.string(), basis: z.array(z.record(z.unknown())) }).passthrough() }).passthrough()), limitations: strings, conflicts: z.array(z.record(z.unknown())), applicability_recommendation: z.object({ status: z.string(), reason: z.string(), basis: z.array(z.record(z.unknown())) }).passthrough() }).passthrough(),
+  candidates: z.object({ items: z.array(z.object({ evidence_id: z.string(), revision_id: z.string(), revision_status: z.string(), retrieval_channels: strings, applicability: z.object({ status: z.string(), reason: z.string(), basis: z.array(z.record(z.string(), z.unknown())) }).passthrough() }).passthrough()), limitations: strings, conflicts: z.array(z.record(z.string(), z.unknown())), applicability_recommendation: z.object({ status: z.string(), reason: z.string(), basis: z.array(z.record(z.string(), z.unknown())) }).passthrough() }).passthrough(),
   externalDrafts: z.object({ items: z.array(row.extend({ status: z.enum(["CREATED", "SUBMITTED", "RETURNED", "PROMOTED", "WITHDRAWN"]), description: z.string(), evidence_references: refs, events: z.array(row) })) }),
   meetings: z.object({ items: z.array(row.extend({ meeting_type: z.string(), status: z.string(), scheduled_start: z.string() })) }),
   narrative: z.object({ management_summary: z.string().nullable(), conclusion: z.string().nullable(), positive_practices: z.string().nullable() }),
@@ -42,7 +42,7 @@ const contracts = {
   closure: z.object({ audit_id: z.string(), execution_status: z.enum(["OPEN", "CLOSED"]), follow_up_status: z.enum(["OPEN", "COMPLETE"]), execution_readiness: readiness, follow_up_readiness: readiness, events: z.array(z.unknown()) }).passthrough(),
   report,
   reports: z.object({ items: z.array(report) }).passthrough(),
-  composition: z.object({ audit: row.extend({ audit_ref: z.string(), title: z.string(), actual_end: z.string().nullable() }), checklist_counts: z.record(z.number().int().nonnegative()), findings_count: z.number(), cars_count: z.number(), artifacts: z.array(row.extend({ filename: z.string(), sha256: z.string() })) }).passthrough(),
+  composition: z.object({ audit: row.extend({ audit_ref: z.string(), title: z.string(), actual_end: z.string().nullable() }), checklist_counts: z.record(z.string(), z.number().int().nonnegative()), findings_count: z.number(), cars_count: z.number(), artifacts: z.array(row.extend({ filename: z.string(), sha256: z.string() })) }).passthrough(),
   outputPolicy: z.object({ configured: z.boolean(), current: row.extend({ artifact_policy: z.enum(["NONE", "REPORT_ONLY", "APPROVAL_LETTER", "CERTIFICATE", "ATTESTATION"]) }).nullable() }),
   signatures: z.object({ items: z.array(row.extend({ report_revision_id: z.string(), artifact_sha256: z.string(), method: z.string() })) }),
   acknowledgements: z.object({ items: z.array(row.extend({ report_revision_id: z.string(), report_sha256: z.string(), acknowledgement_status: z.string() })) }),

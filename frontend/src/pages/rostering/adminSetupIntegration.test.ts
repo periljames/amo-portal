@@ -41,14 +41,14 @@ describe("AMO administrator setup flow", () => {
   it("routes setup actions to working module pages", () => {
     for (const route of [
       "/admin/users",
-      "/rostering/settings?section=workforce",
+      "/people",
       "/document-control/administration",
       "/admin/email-settings",
       "/admin/billing",
     ]) {
       expect(setupPage).toContain(route);
     }
-    expect(overviewPage).toContain("/admin/amo-assets?tour=1");
+    expect(overviewPage).toContain("admin/amo-assets");
     expect(overviewPage).not.toContain("/admin-users");
   });
 

@@ -25,7 +25,7 @@ def authorization_context(db_session):
     subject = accounts.User(amo_id=amo.id, email="subject@example.test", staff_code="VERIFY-02", first_name="Test", last_name="Subject", full_name="Test Subject", hashed_password="test", role=accounts.AccountRole.AMO_ADMIN, is_active=True)
     rule = QualityPrivilegeRule(amo_id=amo.id, privilege_code="TEST_INSPECTION", title="Isolated test inspection", privilege_type="CUSTOM", required_training_course_codes=[], scope_schema={}, is_active=True)
     db_session.add_all([subject, rule]); db_session.commit()
-    ctx = TenantContext(amo_code=amo.amo_code, amo_id=amo.id, user_id=actor.id, is_superuser=False, admin_authority=True)
+    ctx = TenantContext(amo_code=amo.amo_code, amo_id=amo.id, user_id=actor.id, is_superuser=False, admin_authority=True, admin_view=True)
     return ctx, subject, rule
 
 

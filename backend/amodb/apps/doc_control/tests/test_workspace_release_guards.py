@@ -33,9 +33,11 @@ def _workflow() -> DocumentWorkflowInstance:
 def _approver():
     return SimpleNamespace(
         id="user-1",
+        amo_id="amo-1",
         role="ACCOUNTABLE_EXECUTIVE",
         is_superuser=False,
         is_amo_admin=False,
+        _admin_profile_elevated=True,
     )
 
 

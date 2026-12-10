@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 import pytest
 
-from amodb.apps.accounts import models as account_models
+from amodb.apps.accounts import access_control, models as account_models
 from amodb.apps.quality import models as quality_models
 from amodb.apps.quality import register_pagination
 from amodb.apps.quality import service as quality_service
@@ -66,6 +66,7 @@ def test_finding_queues_follow_review_state_not_just_car_status(db_session, stat
 
 
 def _user(db_session, *, amo_id: str) -> account_models.User:
+    access_control.ensure_capability_catalogue(db_session)
     user = account_models.User(
         amo_id=amo_id,
         email="auditee-queue@example.com",
@@ -78,6 +79,9 @@ def _user(db_session, *, amo_id: str) -> account_models.User:
         is_active=True,
         is_amo_admin=True,
     )
+    # These register tests exercise an explicitly active Admin View session;
+    # a standing admin appointment alone does not grant QMS capabilities.
+    user._admin_profile_elevated = True
     db_session.add(user)
     db_session.commit()
     return user

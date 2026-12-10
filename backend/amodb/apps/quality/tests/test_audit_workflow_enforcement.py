@@ -8,7 +8,7 @@ import pytest
 from starlette.requests import Request
 from fastapi import HTTPException
 
-from amodb.apps.accounts import models as account_models
+from amodb.apps.accounts import access_control, models as account_models
 from amodb.apps.notifications import models as notification_models, providers as notification_providers
 from amodb.apps.quality import models as quality_models
 from amodb.apps.quality import people_models as quality_people_models
@@ -38,6 +38,7 @@ def _user(db_session, amo_id: str, role: account_models.AccountRole) -> account_
     )
     db_session.add(user)
     db_session.commit()
+    access_control.ensure_tenant_access_profiles(db_session, amo_id=amo_id)
     return user
 
 
@@ -134,8 +135,15 @@ def test_car_cannot_be_created_for_non_nc_finding(db_session):
     assert exc.value.status_code == 400
 
 
-def test_review_rejection_requires_reason_note(db_session):
+def test_review_rejection_requires_reason_note(db_session, monkeypatch):
     amo, quality, _, audit = _seed_audit(db_session)
+    # This case tests rejection-reason validation after the route's separate
+    # review and decision authorization gates have succeeded.
+    quality._admin_profile_elevated = True
+    monkeypatch.setattr(
+        "amodb.apps.quality.car_decision_authority.require_car_authority",
+        lambda *args, **kwargs: {},
+    )
     finding = quality_models.QMSAuditFinding(
         amo_id=amo.id,
         audit_id=audit.id,

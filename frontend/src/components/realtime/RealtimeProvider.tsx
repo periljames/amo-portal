@@ -42,7 +42,7 @@ const eventSchema = z.object({
   action: z.string(),
   timestamp: z.string(),
   actor: z.object({ userId: z.string().optional(), name: z.string().optional(), department: z.string().optional() }).nullable().optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 const MAX_ACTIVITY = 1500;

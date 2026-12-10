@@ -8,10 +8,12 @@ const reports = readFileSync(new URL("./DocumentControlReportsPage.tsx", import.
 
 describe("DMS guided workflow contract", () => {
   it("mounts a persistent document workflow guide in the document shell", () => {
-    expect(shell).toContain('import DocumentWorkflowGuide from "./DocumentWorkflowGuide"');
+    expect(shell).toContain('import DocumentControlJobLauncher from "./DocumentControlJobLauncher"');
+    expect(shell).toContain('import DocumentLifecycleHeaderActions from "./DocumentLifecycleHeaderActions"');
     expect(shell).toContain("assistantDocumentId");
-    expect(shell).toContain("<DocumentWorkflowGuide");
-    expect(shell).toContain("refreshKey={workflowRefreshKey}");
+    expect(shell).toContain("<DocumentControlJobLauncher basePath={basePath} />");
+    expect(shell).toContain("<DocumentLifecycleHeaderActions tenant={tenant} basePath={basePath} manualId={assistantDocumentId} />");
+    expect(shell).toContain("showContextualAssistant");
   });
 
   it("derives the primary CTA from authoritative document workflow state", () => {

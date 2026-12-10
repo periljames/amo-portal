@@ -1550,9 +1550,6 @@ def update_amo(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="AMO not found.")
 
     update_data = payload.model_dump(exclude_unset=True)
-    personnel_profile = _get_personnel_profile_for_user(db, user=user) if "gender" in payload.model_fields_set else None
-    if "gender" in payload.model_fields_set and personnel_profile is None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Link a personnel profile before setting leave eligibility details.")
     for field, value in update_data.items():
         setattr(amo, field, value)
     db.add(amo)
@@ -2229,6 +2226,10 @@ def update_user_admin(
             detail="User not found or not in your AMO.",
         )
 
+    personnel_profile = _get_personnel_profile_for_user(db, user=user) if "gender" in payload.model_fields_set else None
+    if "gender" in payload.model_fields_set and personnel_profile is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Link a personnel profile before setting leave eligibility details.")
+
     update_data = payload.model_dump(exclude_unset=True)
 
     if "role" in update_data and payload.role != user.role:
@@ -2270,6 +2271,10 @@ def update_user_admin(
         resulting_role=payload.role,
         resulting_admin=payload.is_amo_admin,
     )
+
+    if personnel_profile is not None:
+        personnel_profile.gender = None if payload.gender == "UNSPECIFIED" else payload.gender
+        db.add(personnel_profile)
 
     # NOTE: services.update_user() should also enforce what fields are allowed.
     try:

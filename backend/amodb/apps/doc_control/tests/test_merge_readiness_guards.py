@@ -133,13 +133,13 @@ def test_assigned_reviewer_authority_is_not_overridden_by_accountable_role_polic
         lambda _db, *, workflow, user, responsibility_types: True,
     )
 
-    assert responsibility_access.can_perform_workflow_action(
+    assert responsibility_access._domain_action_allowed(
         object(), workflow=technical_workflow, user=assigned_reviewer, action="APPROVE_TECHNICAL"
     ) is True
-    assert responsibility_access.can_perform_workflow_action(
+    assert responsibility_access._domain_action_allowed(
         object(), workflow=quality_workflow, user=assigned_reviewer, action="APPROVE_QUALITY"
     ) is True
-    assert responsibility_access.can_perform_workflow_action(
+    assert responsibility_access._domain_action_allowed(
         object(), workflow=management_workflow, user=assigned_reviewer, action="APPROVE_ACCOUNTABLE_MANAGER"
     ) is True
 
@@ -174,7 +174,7 @@ def test_authority_required_revision_does_not_expose_accountable_bypass_action(m
     ) is False
 
 
-def test_quality_manager_is_primary_quality_reviewer_without_extra_assignment(monkeypatch) -> None:
+def test_quality_manager_needs_a_confirmed_review_assignment(monkeypatch) -> None:
     workflow = SimpleNamespace(
         state="QUALITY_REVIEW",
         tenant_id="tenant-1",
@@ -193,12 +193,12 @@ def test_quality_manager_is_primary_quality_reviewer_without_extra_assignment(mo
         "has_confirmed_responsibility",
         lambda *args, **kwargs: False,
     )
-    assert responsibility_access.can_perform_workflow_action(
+    assert responsibility_access._domain_action_allowed(
         object(), workflow=workflow, user=manager, action="APPROVE_QUALITY"
-    ) is True
-    assert responsibility_access.can_perform_workflow_action(
+    ) is False
+    assert responsibility_access._domain_action_allowed(
         object(), workflow=workflow, user=manager, action="REQUEST_CORRECTIONS"
-    ) is True
+    ) is False
 
 
 def test_quality_officer_requires_governed_delegation_for_quality_review(monkeypatch) -> None:

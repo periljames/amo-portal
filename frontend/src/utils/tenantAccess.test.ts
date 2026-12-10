@@ -15,6 +15,10 @@ vi.mock("../services/auth", async (original) => ({
 }));
 vi.mock("../services/adminProfileMode", () => ({
   readCachedAdminProfileState: (code: string) => ({ eligible: code === "tenant-a" && state.active, active: code === "tenant-a" && state.active }),
+  activeAdminCapabilityCodes: (candidate: PortalUser | null | undefined) =>
+    Boolean(state.active && candidate && state.user && candidate.id === state.user.id && candidate.amo_slug === "tenant-a")
+      ? ["qms.audit.programme.approve"]
+      : [],
 }));
 
 function user(overrides: Partial<PortalUser> = {}): PortalUser {
@@ -52,7 +56,11 @@ describe("tenant administrator and home routing", () => {
   });
 
   it.each([false, true])("gives standing and active delegated admins the same tenant tasks (delegated=%s)", (delegated) => {
-    state.user = user({ is_amo_admin: !delegated, module_access: {} });
+    state.user = user({
+      is_amo_admin: !delegated,
+      module_access: {},
+      capability_codes: delegated ? [] : ["qms.audit.programme.approve"],
+    });
     state.active = delegated;
     expect(isTenantAdmin(state.user)).toBe(true);
     expect(canPerformAction(state.user, "production.perform-review")).toBe(true);
@@ -60,7 +68,10 @@ describe("tenant administrator and home routing", () => {
     expect(userHasTrainingRolePermission(state.user, "training.authorization.issue")).toBe(true);
     expect(state.user.role).toBe("TECHNICIAN");
     state.active = false;
-    if (delegated) expect(isTenantAdmin(state.user)).toBe(false);
+    if (delegated) {
+      expect(isTenantAdmin(state.user)).toBe(false);
+      expect(userHasQmsRolePermission(state.user, "qms.audit.programme.approve")).toBe(false);
+    }
   });
 
   it("never shares delegated elevation with a different user", () => {

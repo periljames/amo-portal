@@ -33,7 +33,7 @@ def test_controller_and_publisher_permissions_are_separated() -> None:
     assert controller["upload_revision"] is True
     assert controller["edit_properties"] is True
     assert controller["publish"] is True
-    assert accountable["approve"] is True
+    assert accountable["approve"] is False
     assert accountable["publish"] is False
     assert reader["register"] is False
     assert reader["manage_distribution"] is False

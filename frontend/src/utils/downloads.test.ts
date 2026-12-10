@@ -33,7 +33,7 @@ describe("download filenames", () => {
 afterEach(() => vi.unstubAllGlobals());
 
 it("saves a typed blob with an extension and revokes its URL after the click", () => {
-  const link = { href: "", download: "", click: vi.fn() };
+  const link = { href: "", download: "", click: vi.fn(), remove: vi.fn() };
   const revokeObjectURL = vi.fn();
   const scheduled: Array<() => void> = [];
   vi.stubGlobal("document", { createElement: () => link, body: { appendChild: vi.fn(), removeChild: vi.fn() } });
@@ -43,5 +43,6 @@ it("saves a typed blob with an extension and revokes its URL after the click", (
   expect(link.click).toHaveBeenCalledOnce();
   expect(revokeObjectURL).not.toHaveBeenCalled();
   scheduled[0]();
+  expect(link.remove).toHaveBeenCalledOnce();
   expect(revokeObjectURL).toHaveBeenCalledWith("blob:test");
 });

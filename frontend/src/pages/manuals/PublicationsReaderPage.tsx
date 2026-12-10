@@ -255,6 +255,9 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
   const sections = useMemo(() => payload?.sections ?? [], [payload?.sections]);
   const textAvailable = sections.length > 0 && !metadata?.image_only;
   const viewerPdfPath = sourceIsPdf ? (metadata?.source_url || metadata?.rendered_pdf_url || "") : (metadata?.rendered_pdf_url || "");
+  const readingMode: ViewMode = viewMode === "layout" && sourceIsOffice && !officeLayoutProofAvailable && textAvailable
+    ? "text"
+    : viewMode;
   const uncontrolledDownloadPath = tenant && manualId && revId
     ? `/manuals/t/${encodeURIComponent(tenant)}/${encodeURIComponent(manualId)}/rev/${encodeURIComponent(revId)}/rendered.pdf`
     : "";
@@ -422,14 +425,14 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
   }, [manualId, revId, tenant]);
 
   useEffect(() => {
-    if (viewMode !== "text" || !sections.length) return;
+    if (readingMode !== "text" || !sections.length) return;
     const initialIndex = Math.max(0, sections.findIndex((section) => section.anchor_slug === activeSection));
     const selected = sections.slice(initialIndex, initialIndex + TEXT_PREFETCH_SECTIONS).map((section) => section.id);
     void loadTextSections(selected.length ? selected : sections.slice(0, TEXT_PREFETCH_SECTIONS).map((section) => section.id));
-  }, [activeSection, loadTextSections, sections, viewMode]);
+  }, [activeSection, loadTextSections, readingMode, sections]);
 
   useEffect(() => {
-    if (viewMode !== "text" || activeTab !== "detail") return;
+    if (readingMode !== "text" || activeTab !== "detail") return;
     const root = appScroller();
     const observer = new IntersectionObserver((entries) => {
       for (const entry of entries) {
@@ -444,7 +447,7 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
     }, { root, rootMargin: "700px 0px 700px 0px", threshold: [0, 0.05, 0.25] });
     Object.values(sectionRefs.current).forEach((element) => element && observer.observe(element));
     return () => observer.disconnect();
-  }, [activeTab, loadTextSections, sections, viewMode]);
+  }, [activeTab, loadTextSections, readingMode, sections]);
 
   useEffect(() => {
     const needle = query.trim();
@@ -468,7 +471,7 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
   }, [manualId, query, revId, tenant]);
 
   const navigationItems = useMemo<NavigationItem[]>(() => {
-    if (viewMode === "layout" && nativeOutline.length) {
+    if (readingMode === "layout" && nativeOutline.length) {
       return nativeOutline.map((item) => ({
         key: item.id,
         renderKey: `outline:${item.id}`,
@@ -485,9 +488,9 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
       page: section.page_start,
       section,
     }));
-  }, [nativeOutline, sections, viewMode]);
+  }, [nativeOutline, readingMode, sections]);
 
-  const activeNavigationKey = viewMode === "layout" && nativeOutline.length ? activeOutlineKey : activeSection;
+  const activeNavigationKey = readingMode === "layout" && nativeOutline.length ? activeOutlineKey : activeSection;
   const activeNavigationRenderKey = navigationItems.find((item) => item.key === activeNavigationKey)?.renderKey
     || navigationItems.find((item) => safeAnchor(item.key) === safeAnchor(activeNavigationKey))?.renderKey
     || "";
@@ -555,6 +558,15 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
   }, []);
 
   const openTextSection = async (section: ReaderSection) => {
+    if (sourceIsOffice && !officeLayoutProofAvailable && textAvailable) {
+      setViewMode("text");
+      setActiveSection(section.anchor_slug);
+      setMobileNavigationOpen(false);
+      window.requestAnimationFrame(() => {
+        sectionRefs.current[section.anchor_slug]?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      return;
+    }
     setViewMode("layout");
     setActiveSection(section.anchor_slug);
     setMobileNavigationOpen(false);
@@ -563,7 +575,7 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
 
   const openNavigationItem = (item: NavigationItem) => {
     setMobileNavigationOpen(false);
-    if (item.page && (viewMode === "layout" || !item.section || !textAvailable)) {
+    if (item.page && (readingMode === "layout" || !item.section || !textAvailable)) {
       setViewMode("layout");
       setActiveOutlineKey(item.key);
       setPdfNavigationRequest({ page: item.page, token: Date.now() });
@@ -785,11 +797,11 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
     </aside>
   );
 
-  const activeSectionLabel = viewMode === "layout" && nativeOutline.length
+  const activeSectionLabel = readingMode === "layout" && nativeOutline.length
     ? nativeOutline.find((item) => item.id === activeOutlineKey)?.title || `Page ${currentPdfPage}`
     : sections.find((section) => section.anchor_slug === activeSection)?.heading || "Document detail";
   const activeSectionId = sections.find((section) => section.anchor_slug === activeSection)?.id;
-  const contextLabel = viewMode === "layout" ? `${activeSectionLabel} · page ${currentPdfPage}` : activeSectionLabel;
+  const contextLabel = readingMode === "layout" ? `${activeSectionLabel} · page ${currentPdfPage}` : activeSectionLabel;
 
   const content = (
     <div className={`publication-reader-page publication-reader-theme--${readerTheme} publication-reader-width--${readingWidth} ${navigationCollapsed ? "publication-reader-page--nav-collapsed" : ""}`}>
@@ -806,8 +818,9 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
               {refreshing ? <span className="publication-cache-state">Refreshing index…</span> : <span className="publication-cache-state">Reader ready</span>}
               <details className="publication-document-actions"><summary aria-label="Document actions" title="Document actions">Actions</summary><div>
               <button type="button" onClick={() => void copyCitation()}><ClipboardCopy size={16} /> {copied ? "Copied" : "Citation"}</button>
+              {sourceIsOffice && textAvailable ? <button type="button" disabled={!officeLayoutProofAvailable} onClick={() => setViewMode(readingMode === "layout" ? "text" : "layout")}>{!officeLayoutProofAvailable ? "Page layout proof processing" : readingMode === "layout" ? "Read indexed text" : "View page layout"}</button> : null}
               {isPublished && acknowledgement?.required && acknowledgement.pending ? <button type="button" className="publication-acknowledgement-action" disabled={acknowledgementBusy || Boolean(acknowledgementQueueState)} onClick={() => setAcknowledgementConfirmOpen(true)}><BadgeCheck size={16} /> {acknowledgementQueueState ? "Awaiting sync" : acknowledgementBusy ? "Recording…" : "Acknowledge"}</button> : null}
-              {!(viewMode === "layout" && viewerPdfPath) ? <><button type="button" className="primary" disabled={downloadBusy} onClick={() => void downloadPdf()}><Download size={16} /> {downloadBusy ? "Preparing…" : `${sourceIsOffice ? `Download original ${originalSourceExtension}` : "Download PDF"} (${formatFileSize(sourceIsOffice ? metadata.source_size_bytes : metadata.rendered_pdf_size_bytes || metadata.source_size_bytes)})`}</button>
+              {!(readingMode === "layout" && viewerPdfPath) ? <><button type="button" className="primary" disabled={downloadBusy} onClick={() => void downloadPdf()}><Download size={16} /> {downloadBusy ? "Preparing…" : `${sourceIsOffice ? `Download original ${originalSourceExtension}` : "Download PDF"} (${formatFileSize(sourceIsOffice ? metadata.source_size_bytes : metadata.rendered_pdf_size_bytes || metadata.source_size_bytes)})`}</button>
               <button type="button" onClick={() => void openPrintablePdf()}><Printer size={16} /> Print</button></> : null}
               <button type="button" className={governanceOpen ? "active" : ""} onClick={() => setGovernanceOpen(true)}><ShieldCheck size={16} /> Governance</button>
               <button type="button" onClick={() => navigate(`/maintenance/${encodeURIComponent(amoCode || tenant)}/document-control/library/${encodeURIComponent(manualId || "")}?tab=changes`)}>Report problem</button>
@@ -848,8 +861,9 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
               <div className="publication-reader-workspace">
                 {navigationCollapsed ? <button type="button" className="publication-navigation-rail" onClick={() => setNavigationCollapsed(false)} title="Show table of contents"><PanelLeftOpen size={17} /><span>Contents</span></button> : navigation}
                 <main className="publication-document-canvas" id="publication-document-content">
+                  {viewMode === "layout" && sourceIsOffice && !officeLayoutProofAvailable && textAvailable ? <div className="publication-reader-notice" role="status"><TriangleAlert size={17} /><span>Page layout proof is unavailable or still processing. Showing indexed text so you can keep reading; the original file remains available to download.</span></div> : null}
                   {metadata.image_only ? <div className="publication-reader-notice"><TriangleAlert size={17} /><span>This PDF has no dependable text layer. Original-layout mode preserves every page, table, figure, signature, form appearance, and approval mark.</span></div> : null}
-                  {viewMode === "layout" ? (
+                  {readingMode === "layout" ? (
                     viewerPdfPath ? <PublicationPdfLayoutViewer
                       favourite={saved}
                       onToggleFavourite={toggleSaved}
@@ -911,7 +925,7 @@ export default function PublicationsReaderPage({ headerUtilities }: { headerUtil
             revisionId={revId || ""}
             currentPage={currentPdfPage}
             activeSectionId={activeSectionId}
-            viewMode={viewMode}
+            viewMode={readingMode}
             onAnnotationsChanged={setReaderAnnotations}
           />
           {mobileNavigationOpen ? <button type="button" className="publication-navigation-backdrop" onClick={() => setMobileNavigationOpen(false)} aria-label="Close navigation overlay" /> : null}

@@ -18,7 +18,8 @@ const crsSchema = z.object({
   issueDate: z.string().min(1, "Issue date is required"),
 });
 
-type CrsFormValues = z.infer<typeof crsSchema>;
+type CrsFormInput = z.input<typeof crsSchema>;
+type CrsFormValues = z.output<typeof crsSchema>;
 
 const CRSNewPage: React.FC = () => {
   const { amoCode } = useParams<{ amoCode?: string }>();
@@ -33,7 +34,7 @@ const CRSNewPage: React.FC = () => {
     setValue,
     watch,
     formState: { errors },
-  } = useForm<CrsFormValues>({
+  } = useForm<CrsFormInput, undefined, CrsFormValues>({
     resolver: zodResolver(crsSchema),
     defaultValues: {
       serial: "",

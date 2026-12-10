@@ -23,6 +23,7 @@ os.environ["AMODB_SKIP_MODEL_IMPORTS"] = "1"
 
 from amodb.database import Base  # noqa: E402
 from amodb.apps.accounts import models as account_models  # noqa: E402
+from amodb.apps.foundations import models as foundations_models  # noqa: E402
 from amodb.apps.crs import models as crs_models  # noqa: E402
 from amodb.apps.fleet import models as fleet_models  # noqa: E402
 from amodb.apps.work import models as work_models  # noqa: E402
@@ -38,7 +39,12 @@ from amodb.apps.notifications import models as notification_models  # noqa: E402
 from amodb.apps.integrations import models as integration_models  # noqa: E402
 from amodb.apps.maintenance_program import models as maintenance_program_models  # noqa: E402
 from amodb.apps.realtime import models as realtime_models  # noqa: E402
+from amodb.apps.rostering import models as rostering_models  # noqa: E402
 from amodb.apps.manuals import models as manuals_models  # noqa: E402
+from amodb.apps.platform import saas_models as platform_saas_models  # noqa: E402
+from amodb.apps.workforce import models as workforce_models  # noqa: E402
+from amodb.apps.workforce import governance_models as workforce_governance_models  # noqa: E402
+from amodb.apps.workflow import models as workflow_models  # noqa: E402
 
 
 @pytest.fixture()
@@ -61,6 +67,7 @@ def db_session():
             account_models.UserAuthorisation.__table__,
             account_models.AccountSecurityEvent.__table__,
             account_models.PortalAuthSession.__table__,
+            foundations_models.BaseStation.__table__,
             crs_models.CRS.__table__,
             crs_models.CRSSignoff.__table__,
             fleet_models.Aircraft.__table__,
@@ -153,6 +160,19 @@ def db_session():
             manuals_models.RegulationRequirement.__table__,
             manuals_models.ManualRequirementLink.__table__,
             manuals_models.ManualAIHookEvent.__table__,
+            platform_saas_models.SaaSJob.__table__,
+            platform_saas_models.SaaSJobEvent.__table__,
+            workforce_governance_models.WorkforceTopologyHistory.__table__,
+            workforce_governance_models.WorkforceOrgUnit.__table__,
+            workforce_governance_models.WorkforceJobFamily.__table__,
+            workforce_governance_models.WorkforceGrade.__table__,
+            workforce_governance_models.WorkforcePosition.__table__,
+            workforce_governance_models.WorkforcePersonPlacement.__table__,
+            workforce_governance_models.WorkforceOffboardingPlan.__table__,
+            workflow_models.WorkflowPolicy.__table__,
+            workflow_models.ApprovalInstance.__table__,
+            workflow_models.ApprovalAssignment.__table__,
+            workflow_models.ApprovalDecision.__table__,
         ],
     )
     TestingSession = sessionmaker(

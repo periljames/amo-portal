@@ -29,9 +29,17 @@ def client(monkeypatch, request):
         connection.execute(text(f"CREATE {prefix}TABLE users (id text, amo_id text, is_active boolean, first_name text, last_name text, email text)"))
         connection.execute(text("INSERT INTO users VALUES ('chair','tenant-a',true,'Quality','Chair','chair@example.test'),('peer','tenant-a',true,'Peer','Owner','peer@example.test'),('outsider','tenant-b',true,'Other','Tenant','other@example.test')"))
         connection.execute(text("ALTER TABLE users ADD COLUMN full_name text"))
+        connection.execute(text(f"CREATE {prefix}TABLE amos (id text primary key, time_zone text)"))
+        connection.execute(text("INSERT INTO amos (id, time_zone) VALUES ('tenant-a', 'UTC'), ('tenant-b', 'UTC')"))
         for table in {review.MEETINGS, review.ACTIONS, work.WATCH_TABLE, *[s["table"] for s in work.SOURCES.values()], *[s["table"] for s in controlled.SOURCE_SPECS.values()]}:
             payload_type = "jsonb" if postgres else "text"
             connection.execute(text(f"CREATE {prefix}TABLE {table} (id text primary key, amo_id text, title text, description text, owner_user_id text, due_date date, status text, source_type text, payload {payload_type}, created_at timestamp, created_by text, updated_at timestamp, updated_by text, deleted_at timestamp, assigned_to_user_id text, lead_auditor_user_id text, observer_auditor_user_id text, assistant_auditor_user_id text, auditee_user_id text, planned_end date, planned_start date)"))
+        policy_payload_type = "jsonb" if postgres else "text"
+        connection.execute(text(f"CREATE {prefix}TABLE workflow_policies (id text primary key, amo_id text, entity_type text, version integer, definition {policy_payload_type}, published_at timestamp, published_by_user_id text)"))
+        json_type = "jsonb" if postgres else "text"
+        connection.execute(text(f"CREATE {prefix}TABLE approval_instances (id text primary key, amo_id text, entity_type text, entity_id text, revision text, pending_key text, policy_id text, status text, stage_index integer, submitted_by_user_id text, record_context {json_type}, blocked_reason text, created_at timestamp, updated_at timestamp)"))
+        connection.execute(text(f"CREATE {prefix}TABLE approval_assignments (id text primary key, amo_id text, instance_id text, stage_index integer, reviewer_user_id text, task_id text, status text, due_at timestamp, authority_snapshot {json_type}, created_at timestamp)"))
+        connection.execute(text(f"CREATE {prefix}TABLE approval_decisions (id text primary key, amo_id text, assignment_id text, actor_user_id text, decision text, reason text, authority_snapshot {json_type}, revision text, created_at timestamp)"))
         if postgres:
             # All writes, including audit history, are confined to this database
             # connection's temporary schema. No tenant evidence is manufactured.

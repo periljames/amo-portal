@@ -9,7 +9,7 @@ from sqlalchemy import event, text
 from starlette.requests import Request
 
 from amodb.database import Base
-from amodb.apps.accounts import models as account_models
+from amodb.apps.accounts import access_control, models as account_models
 from amodb.apps.quality import models as quality_models
 from amodb.apps.quality.audit_deletion_service import (
     _audit_schema,
@@ -110,6 +110,10 @@ def test_soft_delete_and_restore_preserve_audit_workflow_and_schedule_state(db_s
     )
     db_session.add(manager)
     db_session.flush()
+    access_control.ensure_tenant_access_profiles(db_session, amo_id=amo.id)
+    # The data lifecycle contract uses an explicit active Admin View to cover
+    # both the register and recycle-bin paths without relying on role fallback.
+    manager._admin_profile_elevated = True
     audit = quality_models.QMSAudit(
         amo_id=amo.id,
         domain=quality_models.QMSDomain.AMO,

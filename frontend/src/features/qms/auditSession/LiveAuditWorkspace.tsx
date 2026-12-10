@@ -181,7 +181,7 @@ function assessmentIntegrityError(assessment: ChecklistAssessmentState): string 
   if (assessment.applicability === "NOT_APPLICABLE" && (
     !assessment.applicability_reason?.trim() || !assessment.applicability_basis.length
   )) {
-    return "N/A requires an explicit governed applicability reason and preserved basis.";
+    return "N/A requires an explicit governed applicability basis: provide a reason and preserve its source.";
   }
   if (assessment.documentary_status === "CONFLICT" && !assessment.conflicts.length) {
     return "Documentary status Conflict requires preserved competing controlled statements.";

@@ -126,6 +126,7 @@ def test_verified_reader_source_is_warmed_into_encrypted_browser_storage() -> No
     bridge = _read("frontend/src/pages/manuals/PdfReaderCore.tsx")
     cache = _read("frontend/src/pages/manuals/pdfSourceCache.ts")
     service = _read("frontend/src/services/publications.ts")
+    downloads = _read("frontend/src/utils/downloads.ts")
     stream = _read("backend/amodb/apps/manuals/publications_fast_reader_router.py")
 
     assert "backgroundCacheTimer" in bridge
@@ -136,7 +137,7 @@ def test_verified_reader_source_is_warmed_into_encrypted_browser_storage() -> No
     assert "expectedFingerprint" in cache
     assert "X-Reader-SHA256" in cache
     assert "sha256Blob" in service
-    assert "X-Source-SHA256" in service
+    assert 'getResponseHeader("X-Source-SHA256")' in downloads
     assert '"X-Reader-SHA256"' in stream
 
 
@@ -166,20 +167,19 @@ def test_dense_reader_keeps_governed_toolbar_contract() -> None:
     for icon in (
         "PanelLeft",
         "Search",
-        "ArrowUp",
-        "ArrowDown",
+        "ChevronLeft",
+        "ChevronRight",
         "Bookmark",
         "Printer",
         "Download",
         "Maximize2",
-        "ChevronsRight",
     ):
         assert icon in core
     for scale in (
-        "Automatic Zoom",
-        "Actual Size",
-        "Page Fit",
-        "Page Width",
+        "Auto fit",
+        "100%",
+        "Fit page",
+        "Fit width",
         "50",
         "75",
         "100",

@@ -71,7 +71,9 @@ def test_quality_officer_and_accountable_executive_permissions_are_bounded() -> 
     assert "qms.reports.export" in accountable
     assert "qms.reports.attest_authority" in accountable
     assert "qms.audit.manage" not in accountable
-    assert "qms.external.view" in _PROFILE_TEMPLATE_CAPABILITIES["VIEW_ONLY"]
+    # Read-only generic accounts receive their assigned modules only; they do
+    # not inherit the Quality provider register from a broad tenant role.
+    assert "qms.external.view" not in _PROFILE_TEMPLATE_CAPABILITIES["VIEW_ONLY"]
     assert "qms.reports.attest_authority" not in _PROFILE_TEMPLATE_CAPABILITIES["VIEW_ONLY"]
 
 

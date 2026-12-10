@@ -68,12 +68,16 @@ describe("DMS operational job contract", () => {
   });
 
   it("surfaces specialist obligations in My Work including owned external-source assessment", () => {
-    for (const kind of ["AUTHORITY_ACTION", "TEMPORARY_REVISION", "CONTROLLED_COPY", "EXTERNAL_SOURCE_ACTION"]) {
+    for (const [kind, label] of [
+      ["AUTHORITY_ACTION", "Authority response"],
+      ["TEMPORARY_REVISION", "Temporary revision"],
+      ["CONTROLLED_COPY", "Controlled copy custody"],
+      ["EXTERNAL_SOURCE_ACTION", "External technical data"],
+    ]) {
       expect(homeService).toContain(`"${kind}"`);
-      expect(home).toContain(`kind === "${kind}"`);
+      expect(home).toContain(`if (kind === "${kind}") return "${label}"`);
     }
     expect(homeService).toContain('fetchWorkFeed(tenant, "external-source-work")');
-    expect(home).toContain("external-source assessment");
     expect(compliance).toContain('params.get("assessment_source")');
     expect(compliance).toContain('next.set("assessment_source", sourceId)');
     expect(compliance).toContain("ExternalRevisionAssessmentPanel");

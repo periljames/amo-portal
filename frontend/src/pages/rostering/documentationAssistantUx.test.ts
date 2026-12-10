@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 const assistant = readFileSync(new URL("../manuals/DocumentationAssistantPanel.tsx", import.meta.url), "utf8");
 const assistantCss = readFileSync(new URL("../manuals/documentationAssistantPanel.css", import.meta.url), "utf8");
-const workforceCss = readFileSync(new URL("./components/workforce-hr-workspace.css", import.meta.url), "utf8");
+const workforceCss = readFileSync(new URL("../people/components/workforce-hr-workspace.css", import.meta.url), "utf8");
 
 describe("documentation assistant interaction contract", () => {
   it("supports persisted pointer and keyboard resizing", () => {

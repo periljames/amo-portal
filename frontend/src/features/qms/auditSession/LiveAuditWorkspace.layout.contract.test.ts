@@ -15,7 +15,7 @@ describe("paper-familiar QMS Fieldwork table", () => {
     expect(live).toContain("selected && detailOpen");
     expect(live).toContain("<LiveAuditEvidenceStrip");
     expect(live).toContain('className="qms-live-audit-focus__compliance"');
-    expect(live).not.toContain('className="qms-live-audit-focus__compliance" aria-label="Compliance evidence analysis" open');
+    expect(live).toContain('open={pendingChoices[selected.checklist_item_id]?.canonical_status === "NOT_APPLICABLE" || undefined}');
     expect(styles).toContain(".qms-live-audit-focus__matrix-table");
   });
 

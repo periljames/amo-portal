@@ -1445,6 +1445,7 @@ export default function PdfReaderCoreV4({
 
   const scaleValue = fitMode === "CUSTOM" ? String(zoom) : fitMode;
   const hasCustomStep = !PDF_ZOOM_STEPS.includes(zoom as (typeof PDF_ZOOM_STEPS)[number]);
+  const originalLabel = originalDownloadLabel || "Original PDF";
   const activeResult = searchResults[searchIndex];
   const virtualItems = virtualizer.getVirtualItems();
   const requestedIndex = pendingPageRef.current ? pendingPageRef.current - 1 : -1;
@@ -1564,8 +1565,8 @@ export default function PdfReaderCoreV4({
             <summary aria-label="Download document" title="Download document"><Download size={18} /></summary>
             <div>
               {preparedDownload?.kind === "original" && capabilities.can_download_original
-                ? <a className="pdfv3-save-download" href={preparedDownload.url} download={preparedDownload.filename}><Download size={15} />Download {originalDownloadLabel || "Original PDF"}</a>
-                : <button type="button" disabled={Boolean(busy) || !capabilities.can_download_original} onClick={() => void downloadOriginal()}>{busy === "ORIGINAL" ? <LoaderCircle className="is-spinning" size={15} /> : <Download size={15} />}{busy === "ORIGINAL" ? (downloadProgress === null ? "Preparing download..." : `Downloading ${downloadProgress}%`) : originalDownloadLabel || "Original PDF"}</button>}
+                ? <a className="pdfv3-save-download" href={preparedDownload.url} download={preparedDownload.filename}><Download size={15} />Download {originalLabel}</a>
+                : <button type="button" disabled={Boolean(busy) || !capabilities.can_download_original} onClick={() => void downloadOriginal()}>{busy === "ORIGINAL" ? <LoaderCircle className="is-spinning" size={15} /> : <Download size={15} />}{busy === "ORIGINAL" ? (downloadProgress === null ? "Preparing download..." : `Downloading ${downloadProgress}%`) : originalLabel}</button>}
               {originalDownloadUrl && originalDownloadUrl !== printUrl && /DOCX|DOC|ODT|RTF/i.test(originalDownloadLabel || "") ? (
                 preparedDownload?.kind === "viewing" && capabilities.can_download_original
                   ? <a className="pdfv3-save-download" href={preparedDownload.url} download={preparedDownload.filename}><Download size={15} />Save viewing PDF</a>

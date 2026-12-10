@@ -4,6 +4,88 @@ This runbook implements a repeatable deploy path targeting **<= 30 minutes** aft
 
 > Status note: because `portal_spec.md` is missing, some values are placeholders (`UNKNOWN__FILL_ME`).
 
+## Linux server bootstrap: private GitHub access and first install
+
+Install Git and the OpenSSH client before cloning. On Debian or Ubuntu:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl git openssh-client
+```
+
+Use a dedicated, read-only GitHub deploy key for this repository. Keep the private key on the server, do not put a token or password in the clone URL, and verify GitHub's SSH host fingerprint before accepting it. GitHub documents deploy keys as repository-scoped and read-only by default: <https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys>.
+
+On the Linux deployment account, create a key and protect the SSH directory:
+
+```bash
+install -d -m 700 ~/.ssh
+ssh-keygen -t ed25519 -f ~/.ssh/amo-portal-deploy -C amo-portal-read-only
+```
+
+Add the contents of `~/.ssh/amo-portal-deploy.pub` to this repository's **Settings → Deploy keys** without enabling write access. Fetch GitHub's Ed25519 host key to a temporary file and compare its fingerprint with [GitHub's published SSH fingerprints](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints):
+
+```bash
+host_key_file="$(mktemp)"
+ssh-keyscan -t ed25519 github.com > "$host_key_file"
+ssh-keygen -lf "$host_key_file"
+```
+
+In the same shell, only after the displayed SHA256 fingerprint matches GitHub's published value, trust the key:
+
+```bash
+cat "$host_key_file" >> ~/.ssh/known_hosts
+rm -f "$host_key_file"
+chmod 600 ~/.ssh/amo-portal-deploy ~/.ssh/known_hosts
+```
+
+Select the dedicated key for this repository:
+
+```sshconfig
+# ~/.ssh/config
+Host github-amo-portal
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/amo-portal-deploy
+    IdentitiesOnly yes
+    StrictHostKeyChecking yes
+```
+
+Protect the SSH configuration and verify the repository connection:
+
+```bash
+chmod 600 ~/.ssh/config
+ssh -T git@github-amo-portal
+```
+
+After GitHub authenticates the dedicated key, clone the protected `main` branch:
+
+```bash
+sudo install -d -m 0750 -o "$(id -un)" -g "$(id -gn)" /opt/amo-portal
+git clone --branch main git@github-amo-portal:periljames/amo-portal.git /opt/amo-portal
+cd /opt/amo-portal
+```
+
+Install Docker Engine and the Compose plugin using Docker's instructions for the server's Linux distribution: <https://docs.docker.com/engine/install/>. Verify both `docker info` and `docker compose version` work for the account that will run the installer. Membership in the `docker` group grants root-equivalent access; use an account with that access only for deployment administration.
+
+The bundled-PostgreSQL install builds the backend image from `backend/requirements.txt` and the frontend image from `frontend/package-lock.json`. The backend image also installs the Linux document/OCR/font packages declared in `backend/Dockerfile`, so a separate host Python or Node installation is not needed. For a public HTTPS origin, supply it on the first install:
+
+```bash
+sudo env PORTAL_DOMAIN=https://portal.example.com ./scripts/install.sh
+```
+
+The installer writes `.env` with mode `0600`, generates application/database/superuser secrets, sets the CORS origin to that domain, and enables secure refresh cookies for HTTPS. If `.env` already exists, the installer preserves it; update `PORTAL_DOMAIN`, `CORS_ALLOWED_ORIGINS`, and `PORTAL_REFRESH_COOKIE_SECURE` in that file before redeploying. Put a TLS-terminating reverse proxy in front of the loopback-only frontend port `3000`; the API and Platform Ops ports are also bound to loopback.
+
+The installer keeps the initial superuser password in `.env` rather than printing it to installer logs. Retrieve it on the server with `sudo sed -n 's/^AMO_SUPERUSER_PASSWORD=//p' .env` and rotate it after the first sign-in.
+
+For subsequent releases, pull only fast-forward updates from `main` and rerun the installer, which builds images, applies Alembic migrations, checks health, and starts the services:
+
+```bash
+git pull --ff-only origin main
+sudo ./scripts/install.sh
+```
+
+Keep `.env` and the private deploy key outside source control. The repository ignores `.env`; verify with `git check-ignore .env` before entering secrets.
+
 ## 1) Golden path commands
 
 ```bash

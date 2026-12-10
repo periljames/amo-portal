@@ -35,7 +35,10 @@ describe("API client latency retry policy", () => {
   it("marks Vite proxy connection failures so direct API fallback remains functional", () => {
     expect(viteConfigSource).toContain("X-AMO-Proxy-Transport-Error");
     expect(viteConfigSource).toContain("configure: markProxyTransportFailure");
-    expect(offlineHttpSource).toContain("if (proxyTransportFailure) return response;");
+    expect(offlineHttpSource).toContain("if (proxyTransportFailure) {");
+    expect(offlineHttpSource).toContain("if (guardedDurableCommand) {");
+    expect(offlineHttpSource).toContain('notePortalNetworkFailure("proxy-unavailable");');
+    expect(offlineHttpSource).toContain("return response;");
     expect(apiClientSource).toContain("isProxyTransportFailureResponse(response)");
   });
 

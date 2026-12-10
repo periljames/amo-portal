@@ -5,7 +5,7 @@ from pathlib import Path
 
 from starlette.requests import Request
 
-from amodb.apps.accounts import models as account_models
+from amodb.apps.accounts import access_control, models as account_models
 from amodb.apps.audit import models as audit_models
 from amodb.apps.quality import models as quality_models
 import importlib
@@ -28,6 +28,7 @@ quality_router = importlib.import_module("amodb.apps.quality.router")
 
 
 def _create_user(db_session, *, amo_id: str) -> account_models.User:
+    access_control.ensure_capability_catalogue(db_session)
     user = account_models.User(
         amo_id=amo_id,
         email="qa@example.com",
@@ -40,6 +41,7 @@ def _create_user(db_session, *, amo_id: str) -> account_models.User:
         is_active=True,
         is_amo_admin=True,
     )
+    user._admin_profile_elevated = True
     db_session.add(user)
     db_session.commit()
     return user

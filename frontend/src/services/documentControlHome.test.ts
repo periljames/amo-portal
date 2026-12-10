@@ -16,7 +16,7 @@ describe("Document Control review queue resilience", () => {
       if (String(url).endsWith("/external-source-work")) return new Response("", { status: 503 });
       return new Response(JSON.stringify({ items: [{ id: "workflow:1", kind: "WORKFLOW_DECISION", priority: "ACTION", title: "Review checklist" }], limit: 30 }));
     });
-    const result = await getDocumentControlMyWork("tenant");
+    const result = await getDocumentControlMyWork("tenant", true);
     expect(result.items.map((item) => item.id)).toEqual(["workflow:1"]);
     expect(result.warnings).toHaveLength(2);
   });

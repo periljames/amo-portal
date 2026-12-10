@@ -133,4 +133,6 @@ def test_retention_work_is_merged_into_document_control_home() -> None:
     assert '"RETENTION_EXECUTION"' in service
     assert "Retention approval" in page
     assert "Retention execution" in page
-    assert "retention/disposition action attributable to you" in page
+    assert "workKindLabel(item.kind)" in page
+    assert "item.action_label" in page
+    assert "navigate(item.target_path)" in page

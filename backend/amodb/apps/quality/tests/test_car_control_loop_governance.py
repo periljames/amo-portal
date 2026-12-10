@@ -243,9 +243,9 @@ def test_plain_legacy_car_keeps_backwards_compatible_transition() -> None:
 
 
 @pytest.mark.parametrize("submitted", [
-    "2026-12-01T15:00:00+03:00",
-    "2026-12-01T12:00:00Z",
-    "2026-12-01T12:00:00",
+    "2027-01-01T15:00:00+03:00",
+    "2027-01-01T12:00:00Z",
+    "2027-01-01T12:00:00",
 ])
 def test_invitation_expiry_persists_same_utc_instant(submitted: str) -> None:
     from datetime import datetime, timezone
@@ -271,7 +271,7 @@ def test_invitation_expiry_persists_same_utc_instant(submitted: str) -> None:
         patch("amodb.apps.quality.service.add_car_action"),
     ):
         access.update_invite_access_control(car_id=car_id, payload=payload, ctx=ctx, db=db)
-    assert control.expires_at == datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    assert control.expires_at == datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
     assert control.expires_at.tzinfo == timezone.utc
     db.commit.assert_called_once()
 

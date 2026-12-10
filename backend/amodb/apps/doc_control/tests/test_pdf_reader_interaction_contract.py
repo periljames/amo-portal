@@ -59,8 +59,10 @@ def test_navigation_publishes_only_from_the_confirmed_physical_viewport() -> Non
     assert "publishPhysicalPage(closest.index + 1)" in physical
     assert "onScroll={handleViewportScroll}" in source
     assert "fastScrolling" in source
-    assert "overscan: fastScrolling ? 0 : profile.renderRadius" in source
-    assert "deferRender={fastScrolling}" in source
+    assert "overscan: profile.renderRadius" in source
+    assert "fastScrollingRef.current = true" in source
+    assert "fastScrollingRef.current = false" in source
+    assert "if (!fastScrollingRef.current)" in source
     assert "PAGE_TOP_OFFSET" not in source
     assert "window.scrollBy" not in jump
 
@@ -119,12 +121,14 @@ def test_zoom_transforms_immediately_then_sharpens_after_settling() -> None:
     assert "pdfv3-page-skeleton" in source
     assert "onRenderSuccess" in source
     assert ".pdfv3-page-surface" in styles
-    assert "opacity: 0" in styles
-    assert "visibility: hidden" in styles
-    assert ".pdfv3-page.is-ready .pdfv3-page-surface" in styles
+    assert "opacity: 1" in styles
+    assert "visibility: visible" in styles
+    assert 'className={`pdfv3-page${ready ? " is-ready" : ""}' in source
+    assert "aria-hidden={!ready}" in source
     assert "opacity: 1" in styles
     assert "background: #fff !important" in styles
-    assert "visibility: visible !important" not in styles
+    assert ".pdfv3-page canvas {" in styles
+    assert "visibility: visible !important;" in styles
 
 
 def test_docx_layout_uses_cached_office_pdf_derivative_and_safe_fallback() -> None:
@@ -141,14 +145,19 @@ def test_docx_layout_uses_cached_office_pdf_derivative_and_safe_fallback() -> No
     assert "OFFICE_NORMALIZED_CACHE_DIR" in renderer
     assert "sourceIsPdf ? (metadata?.source_url" in publications
     assert "metadata?.rendered_pdf_url" in publications
-    assert "PublicationDocxLayoutViewer" in publications
-    assert 'sourceIsOffice && !officeLayoutProofAvailable' in publications
+    assert "PublicationPdfLayoutViewer" in publications
+    assert "officeLayoutProofAvailable = sourceIsOffice && Boolean(metadata?.layout_proof_available && metadata?.rendered_pdf_url)" in publications
+    assert 'sourceIsOffice ? "Original Word source retained · PDF layout proof is generated on demand"' in publications
     assert '["DOCX", "DOC", "ODT", "RTF"].includes(sourceType)' in publications
-    assert "browser-office.docx" in publications
+    assert 'originalDownloadLabel = sourceIsOffice' in publications
+    assert 'viewMode === "layout" && sourceIsOffice && !officeLayoutProofAvailable && textAvailable' in publications
+    assert "Showing indexed text so you can keep reading" in publications
+    assert 'readingMode === "layout" ? "text" : "layout"' in publications
+    assert 'disabled={!officeLayoutProofAvailable}' in publications
     assert '"X-Publication-Source": "browser-office-derivative"' in _source(CORE_ROUTER)
-    assert 'aria-label="Document zoom"' in publications
+    assert 'aria-label="Zoom"' in _source(CORE)
     assert '"layout_proof_available": office_layout_ready' in fast_reader
-    assert '"reader_mode": "pdf" if source_type == "PDF" or office_layout_ready else "html"' in fast_reader
+    assert '"reader_mode": "pdf" if source_type == "PDF" or office_layout_supported else "html"' in fast_reader
 
 
 def test_office_download_preserves_original_source_and_print_uses_pdf_proof() -> None:
@@ -191,7 +200,7 @@ def test_background_pdf_cache_is_checksum_bound_and_automatic() -> None:
 
     assert "savePdfSourceOffline(" in bridge
     assert "backgroundCacheTimer" in bridge
-    assert "await mount(live, true, true)" in bridge
+    assert "await mount(live, true, alreadyOffline)" in bridge
     assert "readCachedPdfSource(" in bridge
     assert "preferCachedBytes" in bridge
     assert 'window.addEventListener("offline"' in bridge
@@ -209,8 +218,9 @@ def test_local_pdf_handoff_preserves_page_and_fast_scroll_state() -> None:
 
     assert "documentLoadedRef" in source
     assert "documentLoadedRef.current ? currentPageRef.current : initialPage" in source
-    assert "overscan: fastScrolling ? 0 : profile.renderRadius" in source
-    assert "deferRender={fastScrolling}" in source
+    assert "overscan: profile.renderRadius" in source
+    assert "fastScrollingRef" in source
+    assert "if (!fastScrollingRef.current)" in source
     assert "}, 90);" in source
 
 

@@ -185,12 +185,16 @@ def test_downgraded_admin_grantless_session_does_not_open_department_homes() -> 
     assert db.execute.call_args.args[1]["implicit_admin"] is False
 
 
-def test_standing_admin_department_visibility_is_not_bound_to_browser_elevation() -> None:
+def test_standing_admin_profile_session_is_checked_for_its_browser_session() -> None:
     db = MagicMock()
+    db.execute.return_value.first.return_value = (1,)
 
     assert active_admin_profile_session(
         db,
         user(role="AMO_ADMIN", is_amo_admin=True, auth_session_id="browser-b"),
         SimpleNamespace(id="amo-a"),
     ) is True
-    db.execute.assert_not_called()
+    db.execute.assert_called_once()
+    params = db.execute.call_args.args[1]
+    assert params["implicit_admin"] is True
+    assert params["auth_session_id"] == "browser-b"

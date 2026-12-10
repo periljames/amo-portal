@@ -2,6 +2,8 @@
 .artifacts/
 var/artifacts/
 backend/uploads/quality/authorizations/
+backend/amodb/generated/quality/aerodoc/
+backend/uploads/manuals/demo/
 
 # Python runtime and test cachesc
 __pycache__/

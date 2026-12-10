@@ -84,9 +84,17 @@ describe("portal route manifest", () => {
     expect(items.some(item => item.id === "qms-settings")).toBe(true);
     expect(items.some(item => item.adminOnly || item.path.includes("/admin/") || item.path.includes("/procurement"))).toBe(false);
   });
-  it("exposes provider access beside the Quality register only to authorized reviewers", () => {
+  it("exposes provider access only to roles granted its read permission", () => {
     const navigation = (role: PortalUser["role"]) => flattenPortalNavigation(buildPortalNavigation({
-      amoCode: "safarilink", user: user({ role, capability_codes: role === "ACCOUNTABLE_EXECUTIVE" ? ["qms.audit.view"] : ["qms.external.view", "qms.external.manage"] }), contextDepartment: "quality", adminModeActive: false,
+      amoCode: "safarilink",
+      user: user({
+        role,
+        capability_codes: ["QUALITY_MANAGER", "QUALITY_OFFICER"].includes(role)
+          ? ["qms.external.view", "qms.external.manage"]
+          : role === "ACCOUNTABLE_EXECUTIVE" ? ["qms.audit.view"] : [],
+      }),
+      contextDepartment: "quality",
+      adminModeActive: false,
     }));
     for (const role of ["QUALITY_MANAGER", "QUALITY_OFFICER"] as const) {
       expect(navigation(role)).toContainEqual(expect.objectContaining({
@@ -94,6 +102,7 @@ describe("portal route manifest", () => {
       }));
     }
     expect(navigation("ACCOUNTABLE_EXECUTIVE").some(item => item.id === "qms-provider-access")).toBe(false);
+    expect(navigation("AUDITOR").some(item => item.id === "qms-provider-access")).toBe(false);
   });
   it("routes a Quality Officer to Quality without exposing account administration", () => {
     const officer = user({ role: "QUALITY_OFFICER", position_title: "Quality Officer" });

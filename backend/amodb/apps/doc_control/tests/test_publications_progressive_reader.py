@@ -213,8 +213,9 @@ def test_frontend_uses_adaptive_range_streaming_and_non_destructive_watermark() 
     assert 'renderMode="canvas"' in core
     assert "renderForms={safeForm}" in core
     assert "handleViewportScroll" in core
-    assert "overscan: fastScrolling ? 0 : profile.renderRadius" in core
-    assert "deferRender={fastScrolling}" in core
+    assert "overscan: profile.renderRadius" in core
+    assert "fastScrollingRef" in core
+    assert "if (!fastScrollingRef.current)" in core
     assert "getFieldObjects" in core
     assert "PdfReaderCoreV5" in bridge
     assert "PdfReaderCoreV4" in shell
@@ -274,7 +275,9 @@ def test_reader_renders_only_virtualized_visible_and_hot_pages() -> None:
     assert 'renderMode="canvas"' in core
     assert 'renderMode="none"' not in core
     assert "content-visibility" not in styles
-    assert ".pdfv3-page.is-ready .pdfv3-page-surface" in styles
+    assert ".pdfv3-page-surface" in styles
+    assert ".pdfv3-page-skeleton" in styles
+    assert "visibility: visible" in styles
 
 
 def test_reader_exposes_exactly_three_download_outputs() -> None:

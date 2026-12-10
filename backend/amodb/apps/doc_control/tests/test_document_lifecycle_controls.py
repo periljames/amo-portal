@@ -76,8 +76,8 @@ def test_daily_use_shell_exposes_primary_document_lifecycle_actions() -> None:
     assert "Delete document" in actions
     assert "previewPublicationUpload" in actions
     assert "updateDocumentType" in actions
-    assert "Detected as" in actions
-    assert "Your selection below is authoritative" in actions
+    assert "Suggested type:" in actions
+    assert "Check the type below." in actions
     assert "Archive document" in actions
 
 

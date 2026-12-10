@@ -3,7 +3,6 @@ from datetime import date, timedelta
 from sqlalchemy import text
 
 from amodb.apps.quality import management_review_router as review
-from amodb.apps.quality import work_inbox_router as work
 from amodb.apps.quality.tests.test_management_review_workflow import client  # noqa: F401
 from amodb.apps.quality.tests.test_controlled_register_workflow import risk_body
 
@@ -38,16 +37,16 @@ def test_assignments_overdue_completed_and_watch_preferences_are_distinct(client
     assert client.get("/work-inbox/completed").json()["total"] == 1
 
 
-def test_approvals_and_watch_records_preserve_tenant_and_permission_scope(client, monkeypatch):
+def test_approvals_require_reviewer_assignments_and_watch_records_are_tenant_scoped(client):
     client.connection.execute(text("INSERT INTO qms_management_reviews (id,amo_id,title,owner_user_id,status,due_date,payload) VALUES ('review-a','tenant-a','Review awaiting approval','peer','PENDING_APPROVAL','2026-11-18','{}')"))
     client.connection.commit()
     result = client.get("/work-inbox/approvals").json()
-    assert result["total"] == 1, result
-    assert result["items"][0]["source"] == "reviews"
+    # A source record's pending status is not a reviewer assignment. Only the
+    # workflow engine's durable ApprovalAssignment belongs in this queue.
+    assert result["total"] == 0, result
+    assert result["items"] == []
     assert client.get("/work-inbox/assigned-to-me").json()["total"] == 0
     assert client.post("/work-inbox/watch", json={"source": "untrusted_table", "record_id": "review-a"}).status_code == 422
-    monkeypatch.setattr(work, "has_quality_permission", lambda db, ctx, permission: permission != "qms.management_review.manage")
-    assert client.get("/work-inbox/approvals").json()["total"] == 0
     client.app.dependency_overrides[review.resolve_tenant_context] = lambda: replace(client.ctx, amo_id="tenant-b", user_id="outsider")
     assert client.post("/work-inbox/watch", json={"source": "reviews", "record_id": "review-a"}).status_code == 404
     assert client.get("/work-inbox/assigned-to-me").json()["total"] == 0

@@ -57,12 +57,12 @@ def test_quality_manager_has_quality_review_without_librarian_or_accountable_aut
     assert manager["publish"] is False
 
 
-def test_accountable_executive_approves_without_becoming_the_librarian() -> None:
+def test_accountable_role_alone_does_not_grant_decision_authority() -> None:
     accountable = document_control_capabilities(_user(AccountRole.ACCOUNTABLE_EXECUTIVE))
     assert accountable["persona"] == "ACCOUNTABLE_EXECUTIVE"
     assert accountable["read"] is True
-    assert accountable["approve"] is True
-    assert accountable["accountable_approval"] is True
+    assert accountable["approve"] is False
+    assert accountable["accountable_approval"] is False
     assert accountable["control"] is False
     assert accountable["upload_revision"] is False
     assert accountable["manage_distribution"] is False
@@ -73,9 +73,16 @@ def test_tenant_admin_overlay_includes_document_control_authority() -> None:
     admin = document_control_capabilities(_user(AccountRole.AMO_ADMIN, is_amo_admin=True))
     assert admin["persona"] == "ADMIN"
     assert admin["control"] is True
-    assert admin["approve"] is True
+    assert admin["approve"] is False
     assert admin["register"] is True
     assert admin["publish"] is True
+
+
+def test_active_admin_view_grants_tenant_decision_authority() -> None:
+    user = _user(AccountRole.AMO_ADMIN, is_amo_admin=True)
+    user._admin_profile_elevated = True
+    admin = document_control_capabilities(user)
+    assert admin["approve"] is True
 
 
 def test_superuser_remains_outside_tenant_document_decisions() -> None:

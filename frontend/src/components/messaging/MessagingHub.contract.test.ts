@@ -12,10 +12,10 @@ describe("MessagingHub notification lifecycle contract", () => {
     expect(hub).toContain("if (target && updated.entity_type !== \"chat_thread\") navigate(target)");
     expect(hub).not.toContain("Promise.allSettled(earlierUnread");
   });
-  it("acknowledges the entire group before asking the controlled-document assistant", () => {
-    expect(hub).toContain("const askAi = async (group: NotificationGroup)");
-    expect(hub).toContain("await markNotificationGroupSeen(group)");
-    expect(hub).toContain("const result = await assistDocumentation(tenant");
-    expect(hub).toContain("onClick={() => void askAi(group)}");
+  it("routes grouped notification actions through acknowledgement and read controls", () => {
+    expect(hub).toContain("openNotification.mutate(group)");
+    expect(hub).toContain("markNotification.mutate(group)");
+    expect(hub).toContain("Mark group read");
+    expect(hub).toContain("if (target && updated.entity_type !== \"chat_thread\") navigate(target)");
   });
 });
