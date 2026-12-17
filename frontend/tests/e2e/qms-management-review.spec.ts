@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mockQualityShell } from "./helpers/mockQualityShell";
+import { mockQualityShell, projectedCapabilities } from "./helpers/mockQualityShell";
 import { readFile } from "node:fs/promises";
 import type { ReviewRecord } from "../../src/services/qmsManagementReview";
 
@@ -7,12 +7,13 @@ test.setTimeout(120_000);
 
 async function prepare(page: Page, readOnly = false) {
   await mockQualityShell(page);
-  await page.addInitScript(({ readOnly }) => {
+  await page.addInitScript(({ readOnly, managerCapabilities, viewerCapabilities }) => {
     sessionStorage.setItem("amo_portal_token", `e30.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))}.fixture`);
     localStorage.setItem("amo_code", "AMO-A"); localStorage.setItem("amo_slug", "tenant-a"); localStorage.setItem("amo_department", "quality");
     localStorage.setItem("amo_onboarding_status", JSON.stringify({ is_complete: true }));
-    localStorage.setItem("amo_current_user", JSON.stringify({ id: "chair", amo_id: "amo-a", amo_slug: "tenant-a", amo_code: "AMO-A", department_code: "quality", role: readOnly ? "VIEW_ONLY" : "QUALITY_MANAGER", full_name: "Quality Chair", is_active: true, is_amo_admin: !readOnly }));
-  }, { readOnly });
+    const role = readOnly ? "VIEW_ONLY" : "QUALITY_MANAGER";
+    localStorage.setItem("amo_current_user", JSON.stringify({ id: "chair", amo_id: "amo-a", amo_slug: "tenant-a", amo_code: "AMO-A", department_code: "quality", role, capability_codes: readOnly ? viewerCapabilities : managerCapabilities, full_name: "Quality Chair", is_active: true, is_amo_admin: !readOnly }));
+  }, { readOnly, managerCapabilities: projectedCapabilities("QUALITY_MANAGER"), viewerCapabilities: projectedCapabilities("VIEW_ONLY") });
   let row: ReviewRecord = { id: "review-123", title: "Quarterly management review", status: "DRAFT", owner_user_id: "chair", due_date: "2026-11-20", version: 1,
     payload: { agenda: "Audit results and resources", review_date: "2026-11-20", chair_user_id: "chair", attendee_user_ids: [], inputs: [], minutes: "", decisions: [], history: [] }, actions: [] };
   await page.route("**/quality/management-review/workspace**", async route => {

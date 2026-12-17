@@ -36,6 +36,11 @@ function currentUser(role: QualityRole) {
     last_name: lastName,
     full_name: `${firstName} ${lastName}`,
     role,
+    capability_codes: role === "AUDITOR"
+      ? ["qms.people.view", "qms.dashboard.view", "qms.inbox.view", "qms.calendar.view", "qms.audit.view", "qms.audit.execute", "qms.finding.view", "qms.finding.create", "qms.car.view", "qms.document.view", "qms.evidence.view", "qms.evidence.download", "qms.management_review.view", "qms.supplier.view", "qms.equipment.view", "qms.risk.view", "qms.change.view", "qms.training.view"]
+      : role === "QUALITY_OFFICER"
+        ? ["qms.dashboard.view", "qms.inbox.view", "qms.calendar.view", "qms.audit.view", "qms.finding.view", "qms.car.view", "qms.document.view", "qms.training.view", "qms.supplier.view", "qms.equipment.view", "qms.risk.view", "qms.change.view", "qms.management_review.view", "qms.reports.view", "qms.external.view", "qms.evidence.view", "qms.evidence.download", "qms.settings.view", "qms.people.view", "qms.training.manage", "qms.authorization.prepare", "qms.audit.execute", "qms.audit.manage", "qms.audit.notice.manage", "qms.calendar.manage", "qms.finding.create", "qms.car.issue", "qms.car.manage", "qms.car.respond", "qms.reports.export"]
+        : ["qms.dashboard.view", "qms.inbox.view", "qms.calendar.view", "qms.audit.view", "qms.finding.view", "qms.car.view", "qms.document.view", "qms.training.view", "qms.supplier.view", "qms.equipment.view", "qms.risk.view", "qms.change.view", "qms.management_review.view", "qms.reports.view", "qms.external.view", "qms.evidence.view", "qms.evidence.download", "qms.settings.view", "qms.people.view", "qms.reports.export", "qms.reports.attest_authority", "qms.audit.programme.approve", "qms.authorization.oversight"],
     position_title: role.replaceAll("_", " "),
     is_active: true,
     is_superuser: false,
@@ -49,6 +54,12 @@ function currentUser(role: QualityRole) {
 }
 
 async function prepare(page: Page, role: QualityRole, qualityHandler: QualityHandler): Promise<void> {
+  page.on("pageerror", (error) => console.log(`[qms-role-gates pageerror] ${error.stack || error.message}`));
+  page.on("console", (message) => { if (message.type() === "error") console.log(`[qms-role-gates console] ${message.text()}`); });
+  page.on("requestfailed", (request) => console.log(`[qms-role-gates requestfailed] ${request.method()} ${request.url()} ${request.failure()?.errorText || ""}`));
+  page.on("response", (response) => { if (response.status() >= 400) console.log(`[qms-role-gates response] ${response.status()} ${response.url()}`); });
+  page.on("request", (request) => { if (/auth|quality\/audits|quality\/cars/i.test(request.url())) console.log(`[qms-role-gates request] ${request.method()} ${request.url()}`); });
+  page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) console.log(`[qms-role-gates navigation] ${frame.url()}`); });
   const user = currentUser(role);
   const token = futureToken();
   await page.setViewportSize({ width: 1500, height: 1000 });
@@ -329,6 +340,7 @@ test("ACCOUNTABLE_EXECUTIVE attests the issued report and can download the pack 
   });
 
   await page.goto(`/maintenance/tenant-a/quality/audits/${AUDIT_REF}/closing`, { waitUntil: "domcontentloaded" });
+  console.log(`[qms-role-gates state] ${JSON.stringify(await page.evaluate(async () => { const auth = await import("/src/services/auth.ts"); return { url: location.href, token: sessionStorage.getItem("amo_portal_token"), authenticated: auth.isAuthenticated(), cachedUser: auth.getCachedUser() }; }))}`);
   const closing = page.getByRole("region", { name: "Audit closing meeting workspace" });
   await expect(closing).toBeVisible({ timeout: 30_000 });
   await expect(closing.getByRole("button", { name: "Attest for Authority submission" })).toBeVisible();

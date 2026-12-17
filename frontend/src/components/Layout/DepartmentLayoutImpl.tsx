@@ -404,7 +404,10 @@ const DepartmentLayoutImpl: React.FC<Props> = ({
   }, []);
 
   const workforcePermissions = useWorkforcePermissions();
-  const workforceCanView = Boolean(workforcePermissions.isSuccess && workforcePermissions.data.permissions.includes("workforce.view_sensitive"));
+  const workforceCanView = Boolean(
+    workforcePermissions.isSuccess
+    && (workforcePermissions.data?.permissions || []).includes("workforce.view_sensitive"),
+  );
   const navigation = useMemo(
     () => buildPortalNavigation({
       amoCode,

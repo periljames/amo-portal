@@ -1,5 +1,3 @@
-const MyWorkPage = lazy(() => import("./pages/my-work/MyWorkPage"));
-const PeoplePage = lazy(() => import("./pages/people/PeoplePage"));
 import { qmsPageLoaders } from "./app/qmsRouteLoaders";
 import WorkspaceLoading from "./components/shared/WorkspaceLoading";
 import { isTenantAdmin } from "./utils/tenantAccess";
@@ -25,6 +23,9 @@ import { canViewFeature, getFirstAccessibleModuleRoute, type ModuleFeature } fro
 import { getOperationalAccessUser } from "./utils/departmentAccess";
 import { hasQmsRolePermission, hasTrainingRolePermission, isPlatformSuperuser } from "./app/routeGuards";
 import { reportPortalError } from "./services/portalError";
+
+const MyWorkPage = lazy(() => import("./pages/my-work/MyWorkPage"));
+const PeoplePage = lazy(() => import("./pages/people/PeoplePage"));
 
 const CHUNK_RECOVERY_PREFIX = "amoportal:route-chunk-recovery:";
 const CHUNK_RECOVERY_WINDOW_MS = 60_000;

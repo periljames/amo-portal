@@ -74,6 +74,7 @@ async function prepareLifecycle(page: Page): Promise<void> {
       id: "quality-user-a", amo_id: "amo-a", department_id: "department-quality", staff_code: "QMS-001",
       email: "quality.manager@tenant-a.test", first_name: "Quality", last_name: "Manager", full_name: "Quality Manager",
       role: "QUALITY_MANAGER", position_title: "Quality Manager", is_active: true, is_superuser: false, is_amo_admin: true,
+      capability_codes: ["qms.dashboard.view", "qms.inbox.view", "qms.calendar.view", "qms.audit.view", "qms.audit.execute", "qms.audit.manage", "qms.audit.notice.manage", "qms.audit.programme.quality_review", "qms.finding.view", "qms.finding.create", "qms.car.view", "qms.car.close", "qms.car.issue", "qms.car.manage", "qms.car.reject", "qms.car.respond", "qms.car.review", "qms.document.view", "qms.training.view", "qms.supplier.view", "qms.equipment.view", "qms.risk.view", "qms.change.view", "qms.management_review.view", "qms.management_review.manage", "qms.reports.view", "qms.reports.export", "qms.reports.manage", "qms.external.view", "qms.evidence.view", "qms.evidence.download", "qms.evidence.archive", "qms.settings.view", "qms.settings.manage", "qms.people.view"],
       must_change_password: false,
     }));
   }, { storedToken: futureToken() });
